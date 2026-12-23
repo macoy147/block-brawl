@@ -105,6 +105,7 @@ interface RowClearEffect {
 
 interface DrawCellOpts {
   isPiece?: boolean;
+  isGarbage?: boolean;
 }
 
 function hexToInt(hex: string): number {
@@ -1180,7 +1181,7 @@ export class MatchScene extends Phaser.Scene {
               cs,
               colorInt,
               opp.alive ? 1 : 0.35,
-              { isPiece: decoded.kind === "piece" },
+              { isPiece: decoded.kind === "piece", isGarbage: decoded.kind === "garbage" },
             );
           }
         }
@@ -1353,18 +1354,43 @@ export class MatchScene extends Phaser.Scene {
     const style = this.theme.blockStyle;
     const tc = this.theme.canvas;
     const inner = Math.max(1, size - 1);
+    const isGarbage = Boolean(opts?.isGarbage);
+    const cellColor = isGarbage
+      ? mixColor(colorInt, this.theme.isLight ? 0x334155 : 0x0b0f19, this.theme.isLight ? 0.34 : 0.42)
+      : colorInt;
+
+    const applyGarbageShadow = () => {
+      if (!isGarbage || size < 6) return;
+      const sx = x + 1;
+      const sy = y + 1;
+      g.fillStyle(0x000000, this.theme.isLight ? 0.16 : 0.24);
+      g.fillRect(sx, sy, inner, inner);
+      const edgeW = Math.max(1, Math.min(2, Math.floor(size * 0.12)));
+      g.fillStyle(0x000000, alpha * 0.38);
+      g.fillRect(sx, sy, inner, edgeW);
+      g.fillRect(sx, sy, edgeW, inner);
+      g.lineStyle(1, 0x000000, alpha * 0.32);
+      g.strokeRect(sx + 0.5, sy + 0.5, Math.max(1, inner - 1), Math.max(1, inner - 1));
+      if (size >= 12) {
+        const inset = Math.max(3, Math.round(inner * 0.24));
+        const box = Math.max(2, inner - inset * 2);
+        g.fillStyle(0x000000, alpha * 0.18);
+        g.fillRect(sx + inset, sy + inset, box, box);
+      }
+    };
 
     if (style === "flat" || size < 5) {
-      g.fillStyle(colorInt, alpha);
+      g.fillStyle(cellColor, alpha);
       g.fillRect(x + 1, y + 1, inner, inner);
+      applyGarbageShadow();
       return;
     }
 
     if (style === "skyline") {
       // Soft beveled architectural block
-      const hi = mixColor(colorInt, 0xffffff, 0.34);
-      const lo = mixColor(colorInt, 0x3f4c6b, 0.22);
-      g.fillStyle(colorInt, alpha);
+      const hi = mixColor(cellColor, 0xffffff, 0.34);
+      const lo = mixColor(cellColor, 0x3f4c6b, 0.22);
+      g.fillStyle(cellColor, alpha);
       g.fillRect(x + 1, y + 1, inner, inner);
       const bev = Math.max(1, Math.min(2, Math.floor(size * 0.12)));
       g.fillStyle(hi, alpha * 0.9);
@@ -1385,19 +1411,20 @@ export class MatchScene extends Phaser.Scene {
         g.fillRect(wx, wy, ww, wh);
         g.fillRect(wx + ww + gap, wy, ww, wh);
       }
+      applyGarbageShadow();
       return;
     }
 
     if (style === "pop-ink") {
-      const hi = mixColor(colorInt, 0xffffff, 0.42);
-      const lo = mixColor(colorInt, 0x000000, 0.18);
+      const hi = mixColor(cellColor, 0xffffff, 0.42);
+      const lo = mixColor(cellColor, 0x000000, 0.18);
       const borderW = size >= 18 ? 2 : 1;
       g.fillStyle(tc.inkColor, alpha);
       g.fillRect(x, y, size + 0.5, size + 0.5);
       const bx = x + borderW;
       const by = y + borderW;
       const bs = Math.max(1, size + 0.5 - borderW * 2);
-      g.fillStyle(colorInt, alpha);
+      g.fillStyle(cellColor, alpha);
       g.fillRect(bx, by, bs, bs);
       if (bs >= 6) {
         const bev = Math.max(1, Math.min(2, Math.floor(bs * 0.16)));
@@ -1430,33 +1457,35 @@ export class MatchScene extends Phaser.Scene {
           g.fillRect(Math.round(cx + eyeOffX + eyeSize - 1), Math.round(eyeY + 2), cheek, Math.max(1, cheek - 1));
         }
       }
+      applyGarbageShadow();
       return;
     }
 
     if (style === "synth") {
       // Dark jewel core + bright neon outline + tiny gleam
-      const core = mixColor(colorInt, 0x090617, 0.54);
+      const core = mixColor(cellColor, 0x090617, 0.54);
       g.fillStyle(core, alpha);
       g.fillRect(x + 1, y + 1, inner, inner);
-      g.lineStyle(size >= 14 ? 1.5 : 1, colorInt, alpha);
+      g.lineStyle(size >= 14 ? 1.5 : 1, cellColor, alpha);
       g.strokeRect(x + 1.5, y + 1.5, Math.max(1, inner - 1), Math.max(1, inner - 1));
       if (size >= 10) {
         const gleam = Math.max(2, Math.round(size * 0.18));
-        g.fillStyle(mixColor(colorInt, 0xffffff, 0.55), alpha * 0.85);
+        g.fillStyle(mixColor(cellColor, 0xffffff, 0.55), alpha * 0.85);
         g.fillRect(x + 3, y + 3, gleam, Math.max(1, Math.round(gleam * 0.5)));
       }
+      applyGarbageShadow();
       return;
     }
 
     // "pocket" — warm handheld LCD with sharp ink outline & inner step motif
-    g.fillStyle(colorInt, alpha);
+    g.fillStyle(cellColor, alpha);
     g.fillRect(x + 1, y + 1, inner, inner);
     g.lineStyle(1, tc.inkColor, alpha * 0.92);
     g.strokeRect(x + 1, y + 1, inner, inner);
     if (size >= 10) {
       const pad = Math.max(2, Math.round(size * 0.22));
       const ms = Math.max(2, inner - pad * 2);
-      g.fillStyle(mixColor(colorInt, 0xd3dcb4, 0.48), alpha * 0.82);
+      g.fillStyle(mixColor(cellColor, 0xd3dcb4, 0.48), alpha * 0.82);
       g.fillRect(x + 1 + pad, y + 1 + pad, ms, ms);
       if (size >= 14) {
         const dot = Math.max(2, Math.round(ms * 0.45));
@@ -1469,6 +1498,7 @@ export class MatchScene extends Phaser.Scene {
         );
       }
     }
+    applyGarbageShadow();
   }
 
   private drawPopInkTrail(
@@ -1796,7 +1826,7 @@ export class MatchScene extends Phaser.Scene {
             cs,
             colorInt,
             engine.alive ? 1 : 0.38,
-            { isPiece: !isGarbage },
+            { isPiece: !isGarbage, isGarbage },
           );
         }
       }
