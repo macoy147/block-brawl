@@ -1,0 +1,472 @@
+import { Client, type Room } from "@colyseus/sdk";
+import {
+  ROOM_NAME,
+  normalizeRoomCode,
+  type AttackBannerMessage,
+  type BoardSyncMessage,
+  type EmoteMessage,
+  type FlowDirection,
+  type FlowPickMessage,
+  type GarbageIncomingMessage,
+  type LockAckMessage,
+  type MatchShowcaseMessage,
+  type MatchStartMessage,
+  type PieceLockMessage,
+  type PiecePoseMessage,
+  type PlayAgainMessage,
+  type PlayAgainVote,
+  type PlayerEliminatedMessage,
+  type RoomStateView,
+  type ServerClosingMessage,
+  type SetTargetMessage,
+  type SetVideoMessage,
+  type SoundboardClipId,
+  type SoundboardMessage,
+  type SoundboardPlayMessage,
+  type VoiceSignalMessage,
+  type VoiceSignalRelayMessage,
+  type VoiceStateMessage,
+  type VoteMessage,
+  type WelcomeMessage,
+} from "@block-brawl/shared";
+import {
+  STORAGE_KEYS,
+  getPlayerIdForRoom,
+  getTabPlayerId,
+  readSession,
+  rememberRoomIdentity,
+  removeSession,
+  writeSession,
+} from "../utils/storage.js";
+
+export interface NetworkEvents {
+  onStateChange: (state: RoomStateView) => void;
+  onWelcome: (msg: WelcomeMessage) => void;
+  onMatchStart: (msg: MatchStartMessage) => void;
+  onBoardSync: (msg: BoardSyncMessage) => void;
+  onLockAck: (msg: LockAckMessage) => void;
+  onGarbageIncoming: (msg: GarbageIncomingMessage) => void;
+  onAttackBanner: (msg: AttackBannerMessage) => void;
+  onSoundboardPlay: (msg: SoundboardPlayMessage) => void;
+  onPlayerEliminated: (msg: PlayerEliminatedMessage) => void;
+  onMatchShowcase: (msg: MatchShowcaseMessage) => void;
+  onVoiceSignal: (msg: VoiceSignalRelayMessage) => void;
+  onDrop: (code: number) => void;
+  onReconnect: () => void;
+  onLeave: (code: number, serverClosed: boolean, reason: string) => void;
+}
+
+interface LastJoinParams {
+  roomCode: string;
+  name: string;
+  videoId?: string;
+  isSolo: boolean;
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export class NetworkClient {
+  private readonly sdk: Client;
+  private room: Room | null = null;
+  private intentionalLeave = false;
+  private serverClosed = false;
+  private serverCloseReason = "";
+  private lastJoinParams: LastJoinParams | null = null;
+  private keepaliveTimer: number | null = null;
+  private recovering = false;
+  private readonly boundWakePing: () => void;
+  public serverClockOffsetMs = 0;
+
+  constructor() {
+    const isViteDev = window.location.port === "5173";
+    const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const endpoint = isViteDev
+      ? `${wsProto}//${window.location.hostname}:2567`
+      : `${wsProto}//${window.location.host}`;
+    this.sdk = new Client(endpoint);
+
+    this.boundWakePing = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      try {
+        this.room?.ping(() => {});
+      } catch {
+        // ignore closed sockets
+      }
+    };
+    window.addEventListener("online", this.boundWakePing);
+    document.addEventListener("visibilitychange", this.boundWakePing);
+  }
+
+  private startKeepalive(): void {
+    this.stopKeepalive();
+    this.keepaliveTimer = window.setInterval(() => {
+      try {
+        this.room?.ping(() => {});
+      } catch {
+        // ignore closed sockets
+      }
+    }, 15_000);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer !== null) {
+      window.clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+  }
+
+  get currentRoom(): Room | null {
+    return this.room;
+  }
+
+  get sessionId(): string {
+    return this.room?.sessionId ?? "";
+  }
+
+  get roomCode(): string {
+    return this.room?.roomId ?? "";
+  }
+
+  getLastRoomCode(): string {
+    return this.lastJoinParams?.roomCode ?? "";
+  }
+
+  canRetryLastRoom(): boolean {
+    return Boolean(this.lastJoinParams && !this.lastJoinParams.isSolo && this.lastJoinParams.roomCode);
+  }
+
+  wasExplicitServerClose(): boolean {
+    return this.serverClosed;
+  }
+
+  async retryJoinLastRoom(events: NetworkEvents): Promise<Room> {
+    if (!this.lastJoinParams || this.lastJoinParams.isSolo || !this.lastJoinParams.roomCode) {
+      throw new Error("No previous room to rejoin.");
+    }
+    const { roomCode, name, videoId } = this.lastJoinParams;
+    return this.joinRoom(roomCode, name, events, videoId);
+  }
+
+  serverNow(): number {
+    return Date.now() + this.serverClockOffsetMs;
+  }
+
+  async createRoom(name: string, events: NetworkEvents, videoId?: string): Promise<Room> {
+    this.intentionalLeave = false;
+    this.serverClosed = false;
+    this.serverCloseReason = "";
+    this.recovering = false;
+    const playerId = getTabPlayerId();
+    const room = await this.sdk.create(ROOM_NAME, { name, playerId, videoId });
+    rememberRoomIdentity(room.roomId, playerId);
+    this.lastJoinParams = { roomCode: room.roomId, name, videoId, isSolo: false };
+    this.attachRoom(room, events);
+    return room;
+  }
+
+  async createSoloRoom(name: string, events: NetworkEvents, videoId?: string): Promise<Room> {
+    this.intentionalLeave = false;
+    this.serverClosed = false;
+    this.serverCloseReason = "";
+    this.recovering = false;
+    const playerId = getTabPlayerId();
+    const room = await this.sdk.create(ROOM_NAME, { name, solo: true, playerId, videoId });
+    rememberRoomIdentity(room.roomId, playerId);
+    this.lastJoinParams = { roomCode: room.roomId, name, videoId, isSolo: true };
+    this.attachRoom(room, events);
+    return room;
+  }
+
+  async joinRoom(
+    code: string,
+    name: string,
+    events: NetworkEvents,
+    videoId?: string,
+  ): Promise<Room> {
+    this.intentionalLeave = false;
+    this.serverClosed = false;
+    this.serverCloseReason = "";
+    this.recovering = false;
+    const normalizedCode = normalizeRoomCode(code);
+    const playerId = getPlayerIdForRoom(normalizedCode);
+    const room = await this.sdk.joinById(normalizedCode, { name, playerId, videoId });
+    rememberRoomIdentity(room.roomId, playerId);
+    this.lastJoinParams = { roomCode: room.roomId, name, videoId, isSolo: false };
+    this.attachRoom(room, events);
+    return room;
+  }
+
+  async tryAutoReconnect(events: NetworkEvents): Promise<Room | null> {
+    const token = readSession(STORAGE_KEYS.RECONNECT_TOKEN);
+    if (!token) return null;
+
+    this.intentionalLeave = false;
+    this.serverClosed = false;
+    this.serverCloseReason = "";
+    try {
+      const room = await this.sdk.reconnect(token);
+      this.attachRoom(room, events);
+      return room;
+    } catch {
+      removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+      return null;
+    }
+  }
+
+  private attachRoom(room: Room, events: NetworkEvents): void {
+    this.room = room;
+    room.reconnection.minUptime = 0;
+    room.reconnection.minDelay = 300;
+    room.reconnection.maxDelay = 2500;
+    room.reconnection.maxRetries = 15;
+    writeSession(STORAGE_KEYS.RECONNECT_TOKEN, room.reconnectionToken);
+    this.startKeepalive();
+
+    room.onStateChange((state) => {
+      events.onStateChange(state as RoomStateView);
+    });
+
+    room.onMessage("welcome", (msg: WelcomeMessage) => {
+      this.serverClockOffsetMs = msg.serverNow - Date.now();
+      events.onWelcome(msg);
+    });
+
+    room.onMessage("match_start", (msg: MatchStartMessage) => {
+      events.onMatchStart(msg);
+    });
+
+    room.onMessage("board_sync", (msg: BoardSyncMessage) => {
+      this.serverClockOffsetMs = msg.serverNow - Date.now();
+      events.onBoardSync(msg);
+    });
+
+    room.onMessage("lock_ack", (msg: LockAckMessage) => {
+      events.onLockAck(msg);
+    });
+
+    room.onMessage("garbage_incoming", (msg: GarbageIncomingMessage) => {
+      this.serverClockOffsetMs = msg.serverNow - Date.now();
+      events.onGarbageIncoming(msg);
+    });
+
+    room.onMessage("attack_banner", (msg: AttackBannerMessage) => {
+      events.onAttackBanner(msg);
+    });
+
+    room.onMessage("soundboard_play", (msg: SoundboardPlayMessage) => {
+      events.onSoundboardPlay(msg);
+    });
+
+    room.onMessage("player_eliminated", (msg: PlayerEliminatedMessage) => {
+      events.onPlayerEliminated(msg);
+    });
+
+    room.onMessage("match_showcase", (msg: MatchShowcaseMessage) => {
+      events.onMatchShowcase(msg);
+    });
+
+    room.onMessage("voice_signal", (msg: VoiceSignalRelayMessage) => {
+      events.onVoiceSignal(msg);
+    });
+
+    room.onMessage("server_closing", (msg: ServerClosingMessage) => {
+      this.serverClosed = true;
+      this.serverCloseReason =
+        msg?.reason || "The server restarted or was closed by the host. Create or join a room again.";
+    });
+
+    room.onDrop((code) => {
+      if (this.serverClosed || this.intentionalLeave) return;
+      events.onDrop(code);
+    });
+
+    room.onReconnect(() => {
+      if (room.reconnectionToken) {
+        writeSession(STORAGE_KEYS.RECONNECT_TOKEN, room.reconnectionToken);
+      }
+      this.startKeepalive();
+      events.onReconnect();
+    });
+
+    room.onLeave((code) => {
+      this.stopKeepalive();
+      const wasIntentional = this.intentionalLeave;
+      const savedToken = room.reconnectionToken || readSession(STORAGE_KEYS.RECONNECT_TOKEN) || "";
+      const joinParams = this.lastJoinParams;
+      this.room = null;
+
+      if (wasIntentional) {
+        this.lastJoinParams = null;
+        removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+        return;
+      }
+
+      if (
+        !this.serverClosed &&
+        code !== 1000 &&
+        code !== 4000 &&
+        joinParams &&
+        !joinParams.isSolo &&
+        !this.recovering
+      ) {
+        events.onDrop(code);
+        void this.attemptFallbackRecovery(savedToken, joinParams, events, code);
+        return;
+      }
+
+      const wasServerClosed = this.serverClosed || (code !== 1000 && code !== 4000);
+      const reason =
+        this.serverCloseReason || "Connection lost. The server may have restarted or closed.";
+      removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+      events.onLeave(code, wasServerClosed, reason);
+    });
+  }
+
+  private async attemptFallbackRecovery(
+    savedToken: string,
+    joinParams: LastJoinParams,
+    events: NetworkEvents,
+    code: number,
+  ): Promise<void> {
+    this.recovering = true;
+
+    const finishSuccess = (recovered: Room) => {
+      if (this.intentionalLeave) {
+        this.recovering = false;
+        void recovered.leave(true).catch(() => {});
+        return;
+      }
+      this.recovering = false;
+      this.serverClosed = false;
+      this.serverCloseReason = "";
+      rememberRoomIdentity(recovered.roomId, getPlayerIdForRoom(joinParams.roomCode));
+      this.attachRoom(recovered, events);
+      events.onReconnect();
+    };
+
+    try {
+      if (savedToken) {
+        try {
+          const recovered = await this.sdk.reconnect(savedToken);
+          finishSuccess(recovered);
+          return;
+        } catch {
+          // Fall through to joinById returning-participant recovery
+        }
+      }
+
+      const delays = [1000, 1500];
+      for (const delayMs of delays) {
+        if (this.intentionalLeave || this.serverClosed) {
+          this.recovering = false;
+          return;
+        }
+        await waitMs(delayMs);
+        if (this.intentionalLeave || this.serverClosed) {
+          this.recovering = false;
+          return;
+        }
+        try {
+          const playerId = getPlayerIdForRoom(joinParams.roomCode);
+          const recovered = await this.sdk.joinById(joinParams.roomCode, {
+            name: joinParams.name,
+            playerId,
+            videoId: joinParams.videoId,
+          });
+          finishSuccess(recovered);
+          return;
+        } catch {
+          // Retry once more or surface modal
+        }
+      }
+    } finally {
+      if (this.recovering) {
+        this.recovering = false;
+      }
+    }
+
+    if (this.intentionalLeave) return;
+    removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+    const reason =
+      this.serverCloseReason ||
+      "Connection lost and the room could not be reached. The server may have restarted or the room ended.";
+    events.onLeave(code, true, reason);
+  }
+
+  async leaveRoom(): Promise<void> {
+    this.intentionalLeave = true;
+    this.recovering = false;
+    this.stopKeepalive();
+    this.lastJoinParams = null;
+    const room = this.room;
+    this.room = null;
+    removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+    if (room) {
+      try {
+        await room.leave(true);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  sendReady(ready: boolean): void {
+    this.room?.send("ready", { ready });
+  }
+
+  sendVote(msg: VoteMessage): void {
+    this.room?.send("vote", msg);
+  }
+
+  sendFlowPick(direction: FlowDirection): void {
+    const msg: FlowPickMessage = { direction };
+    this.room?.send("flow_pick", msg);
+  }
+
+  sendStartSoloNow(): void {
+    this.room?.send("start_solo_now");
+  }
+
+  sendPiecePose(msg: PiecePoseMessage): void {
+    this.room?.send("piece_pose", msg);
+  }
+
+  sendPieceLock(msg: PieceLockMessage): void {
+    this.room?.send("piece_lock", msg);
+  }
+
+  sendSetTarget(targetId: string): void {
+    const msg: SetTargetMessage = { targetId };
+    this.room?.send("set_target", msg);
+  }
+
+  sendSoundboard(clipId: SoundboardClipId): void {
+    const msg: SoundboardMessage = { clipId };
+    this.room?.send("soundboard", msg);
+  }
+
+  sendSetVideo(videoId: string): void {
+    const msg: SetVideoMessage = { videoId };
+    this.room?.send("set_video", msg);
+  }
+
+  sendEmote(emoteId: number): void {
+    const msg: EmoteMessage = { emoteId };
+    this.room?.send("emote", msg);
+  }
+
+  sendPlayAgain(vote: PlayAgainVote): void {
+    const msg: PlayAgainMessage = { vote };
+    this.room?.send("play_again", msg);
+  }
+
+  sendVoiceState(msg: VoiceStateMessage): void {
+    this.room?.send("voice_state", msg);
+  }
+
+  sendVoiceSignal(msg: VoiceSignalMessage): void {
+    this.room?.send("voice_signal", msg);
+  }
+}

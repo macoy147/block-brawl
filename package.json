@@ -1,0 +1,26 @@
+{
+  "name": "block-brawl",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Block Brawl — multiplayer falling-block puzzle game",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "generate:sounds": "node scripts/generate-sounds.mjs",
+    "build": "npm run build -w shared && npm run build -w client && npm run build -w server",
+    "dev": "concurrently -n server,client -c cyan,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "start": "npm run start -w server",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

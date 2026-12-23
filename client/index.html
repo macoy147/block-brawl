@@ -1,0 +1,916 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Block Brawl</title>
+  </head>
+  <body>
+    <!-- Inline crisp 24×24 stroke icon sprite (zero external dependencies) -->
+    <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="ico-swords" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/>
+          <line x1="13" y1="19" x2="19" y2="13"/>
+          <line x1="16" y1="16" x2="20" y2="20"/>
+          <line x1="19" y1="21" x2="21" y2="19"/>
+          <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/>
+          <line x1="5" y1="14" x2="9" y2="18"/>
+          <line x1="7" y1="17" x2="4" y2="20"/>
+          <line x1="3" y1="19" x2="5" y2="21"/>
+        </symbol>
+        <symbol id="ico-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <circle cx="12" cy="12" r="5"/>
+          <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/>
+        </symbol>
+        <symbol id="ico-door-enter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>
+          <polyline points="10 17 15 12 10 7"/>
+          <line x1="15" y1="12" x2="3" y2="12"/>
+        </symbol>
+        <symbol id="ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="9" width="12" height="12" rx="2"/>
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+        </symbol>
+        <symbol id="ico-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+        </symbol>
+        <symbol id="ico-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"/>
+        </symbol>
+        <symbol id="ico-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+          <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+          <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+          <line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/>
+        </symbol>
+        <symbol id="ico-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+          <polyline points="16 17 21 12 16 7"/>
+          <line x1="21" y1="12" x2="9" y2="12"/>
+        </symbol>
+        <symbol id="ico-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+          <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+        </symbol>
+        <symbol id="ico-qr" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1"/>
+          <rect x="14" y="3" width="7" height="7" rx="1"/>
+          <rect x="3" y="14" width="7" height="7" rx="1"/>
+          <path d="M14 14h3v3h-3zM20 14h1v1h-1zM14 20h1v1h-1zM18 18h3v3h-3z"/>
+        </symbol>
+        <symbol id="ico-film" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/>
+        </symbol>
+        <symbol id="ico-play" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+          <polygon points="6 4 20 12 6 20 6 4"/>
+        </symbol>
+        <symbol id="ico-volume" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+        </symbol>
+        <symbol id="ico-volume-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <line x1="22" y1="9" x2="16" y2="15"/>
+          <line x1="16" y1="9" x2="22" y2="15"/>
+        </symbol>
+        <symbol id="ico-music" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13"/>
+          <circle cx="6" cy="18" r="3"/>
+          <circle cx="18" cy="16" r="3"/>
+        </symbol>
+        <symbol id="ico-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+          <rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>
+        </symbol>
+        <symbol id="ico-gauge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 14l4-4"/>
+          <path d="M3.34 19a10 10 0 1 1 17.32 0"/>
+        </symbol>
+        <symbol id="ico-crosshair" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="8"/>
+          <line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/>
+          <line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/>
+        </symbol>
+        <symbol id="ico-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="16 3 21 3 21 8"/>
+          <line x1="4" y1="20" x2="21" y2="3"/>
+          <polyline points="21 16 21 21 16 21"/>
+          <line x1="15" y1="15" x2="21" y2="21"/>
+          <line x1="4" y1="4" x2="9" y2="9"/>
+        </symbol>
+        <symbol id="ico-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <polyline points="12 7 12 12 15.5 14"/>
+        </symbol>
+        <symbol id="ico-trophy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/>
+          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/>
+          <path d="M4 22h16"/>
+          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
+          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
+          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+        </symbol>
+        <symbol id="ico-medal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7.21 15 2.66 7.14a2 2 0 0 1 .13-2.2L4.4 2.8A2 2 0 0 1 6 2h12a2 2 0 0 1 1.6.8l1.6 2.14a2 2 0 0 1 .14 2.2L16.79 15"/>
+          <circle cx="12" cy="17" r="5"/>
+        </symbol>
+        <symbol id="ico-rotate-cw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>
+          <polyline points="21 3 21 8 16 8"/>
+        </symbol>
+        <symbol id="ico-vote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m9 12 2 2 4-4"/>
+          <rect x="3" y="4" width="18" height="16" rx="2"/>
+        </symbol>
+        <symbol id="ico-palette" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="13.5" cy="6.5" r=".9" fill="currentColor" stroke="none"/>
+          <circle cx="17.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/>
+          <circle cx="8.5" cy="7.5" r=".9" fill="currentColor" stroke="none"/>
+          <circle cx="6.5" cy="12.5" r=".9" fill="currentColor" stroke="none"/>
+          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.12-.29-.29-.44-.65-.44-1.12a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2Z"/>
+        </symbol>
+        <symbol id="ico-gamepad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/>
+          <circle cx="15.5" cy="13" r=".9" fill="currentColor" stroke="none"/>
+          <circle cx="18" cy="11" r=".9" fill="currentColor" stroke="none"/>
+          <rect x="2" y="6" width="20" height="12" rx="4"/>
+        </symbol>
+        <symbol id="ico-crown" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+          <path d="M3 7l4.5 4L12 5l4.5 6L21 7l-2 11H5L3 7zm2 13h14v2H5v-2z"/>
+        </symbol>
+        <symbol id="ico-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="8" r="4"/>
+          <path d="M4 20a8 8 0 0 1 16 0"/>
+        </symbol>
+        <symbol id="ico-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="7.5" cy="15.5" r="4.5"/>
+          <path d="m21 2-9.6 9.6"/>
+          <path d="m15.5 7.5 3 3L22 7l-3-3"/>
+        </symbol>
+        <symbol id="ico-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>
+        </symbol>
+        <symbol id="ico-wifi-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="2" y1="2" x2="22" y2="22"/>
+          <path d="M8.5 16.5a5 5 0 0 1 7 0"/>
+          <path d="M2 8.82a15 15 0 0 1 4.17-2.65"/>
+          <path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/>
+          <circle cx="12" cy="20" r="1" fill="currentColor" stroke="none"/>
+        </symbol>
+        <symbol id="ico-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </symbol>
+        <symbol id="ico-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="2" width="6" height="12" rx="3"/>
+          <path d="M5 10a7 7 0 0 0 14 0"/>
+          <line x1="12" y1="17" x2="12" y2="22"/>
+          <line x1="8" y1="22" x2="16" y2="22"/>
+        </symbol>
+        <symbol id="ico-mic-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="2" y1="2" x2="22" y2="22"/>
+          <path d="M18.89 13.23A7.12 7.12 0 0 0 19 10"/>
+          <path d="M5 10a7 7 0 0 0 12 5"/>
+          <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/>
+          <path d="M9 9v1a3 3 0 0 0 5.12 2.12"/>
+          <line x1="12" y1="17" x2="12" y2="22"/>
+          <line x1="8" y1="22" x2="16" y2="22"/>
+        </symbol>
+        <symbol id="ico-headphones" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 18v-6a9 9 0 0 1 18 0v6"/>
+          <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/>
+          <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+        </symbol>
+        <symbol id="ico-headphones-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="2" y1="2" x2="22" y2="22"/>
+          <path d="M3 18v-6a9 9 0 0 1 14.36-7.24"/>
+          <path d="M21 12v6"/>
+          <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3"/>
+          <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+        </symbol>
+      </defs>
+    </svg>
+
+    <div id="app">
+      <!-- HOME SCREEN -->
+      <section id="screen-home" class="screen">
+        <div class="card home-card">
+          <div class="brand">
+            <span class="brand-badge">LAN · ONLINE · 1–8 PLAYERS</span>
+            <div class="brand-blocks" aria-hidden="true">
+              <span style="background:#2ec4d6"></span>
+              <span style="background:#a855f7"></span>
+              <span style="background:#f2c14e"></span>
+              <span style="background:#f43f5e"></span>
+            </div>
+            <h1>BLOCK BRAWL</h1>
+            <p class="subtitle">Multiplayer falling-block battle arena</p>
+          </div>
+
+          <div class="form-group">
+            <label for="input-nickname">Player Nickname</label>
+            <div class="input-wrap">
+              <svg class="ico input-ico" aria-hidden="true"><use href="#ico-user"/></svg>
+              <input
+                id="input-nickname"
+                type="text"
+                maxlength="16"
+                placeholder="Enter your name"
+                autocomplete="off"
+              />
+              <span id="nick-saved-badge" class="nick-saved-badge hidden">Saved</span>
+            </div>
+          </div>
+
+          <div class="home-mode-actions">
+            <button id="btn-create" class="btn btn-primary btn-mode">
+              <svg class="ico" aria-hidden="true"><use href="#ico-swords"/></svg>
+              <span class="btn-mode-text">
+                <span class="btn-label">Create Room</span>
+                <span class="btn-sub">2–8 Friends</span>
+              </span>
+            </button>
+            <button id="btn-solo" class="btn btn-secondary btn-mode">
+              <svg class="ico" aria-hidden="true"><use href="#ico-target"/></svg>
+              <span class="btn-mode-text">
+                <span class="btn-label">Solo Practice</span>
+                <span class="btn-sub">1P Training</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="divider"><span>or join a friend</span></div>
+
+          <div class="join-row">
+            <div class="input-wrap input-wrap-code">
+              <svg class="ico input-ico" aria-hidden="true"><use href="#ico-key"/></svg>
+              <input
+                id="input-room-code"
+                type="text"
+                maxlength="6"
+                placeholder="CODE"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <button id="btn-join" class="btn btn-secondary">
+              <svg class="ico" aria-hidden="true"><use href="#ico-door-enter"/></svg>
+              <span class="btn-label">Join Room</span>
+            </button>
+          </div>
+
+          <div id="home-error" class="inline-error hidden" role="alert"></div>
+
+          <div class="controls-mini">
+            <span><kbd>←</kbd><kbd>→</kbd> Move</span>
+            <span><kbd>↑</kbd>/<kbd>Z</kbd> Rotate</span>
+            <span><kbd>↓</kbd> Soft</span>
+            <span><kbd>Space</kbd> Hard</span>
+            <span><kbd>C</kbd> Hold</span>
+            <span><kbd>1–0</kbd> Sound</span>
+          </div>
+          <div class="home-theme-section">
+            <div class="home-theme-label">
+              <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-palette"/></svg>
+              <span>Theme</span>
+            </div>
+            <div id="home-theme-bar" class="home-theme-bar" role="group" aria-label="Choose visual theme"></div>
+          </div>
+          <button id="btn-home-settings" type="button" class="btn btn-ghost btn-sm btn-full">
+            <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
+            <span class="btn-label">Soundboard, Video &amp; Settings</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- LOBBY SCREEN -->
+      <section id="screen-lobby" class="screen hidden">
+        <div class="lobby-shell">
+          <header class="lobby-header">
+            <div>
+              <div class="eyebrow">Room Code</div>
+              <div class="code-row">
+                <span id="lobby-room-code" class="room-code">----</span>
+                <button id="btn-copy-code" class="btn btn-ghost btn-sm">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-copy"/></svg>
+                  <span class="btn-label">Copy Code</span>
+                </button>
+                <button id="btn-copy-link" class="btn btn-ghost btn-sm">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-link"/></svg>
+                  <span class="btn-label">Copy Link</span>
+                </button>
+              </div>
+            </div>
+            <div class="lobby-actions">
+              <button id="btn-lobby-settings" type="button" class="btn btn-ghost">
+                <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
+                <span class="btn-label">Settings</span>
+              </button>
+              <button id="btn-ready" class="btn btn-primary">
+                <svg class="ico" aria-hidden="true"><use href="#ico-check"/></svg>
+                <span class="btn-label">Ready</span>
+              </button>
+              <button id="btn-leave" class="btn btn-ghost">
+                <svg class="ico" aria-hidden="true"><use href="#ico-logout"/></svg>
+                <span class="btn-label">Leave</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="lobby-grid">
+            <div class="card">
+              <div class="card-title-row">
+                <h2 class="heading-with-ico">
+                  <svg class="ico" aria-hidden="true"><use href="#ico-users"/></svg>
+                  <span>Players</span>
+                </h2>
+                <span id="lobby-player-count" class="count-chip">0 / 8</span>
+              </div>
+              <ul id="lobby-players" class="player-list"></ul>
+              <div class="lobby-voice-bar">
+                <div class="lobby-voice-label heading-with-ico">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-mic"/></svg>
+                  <span>Voice Chat</span>
+                </div>
+                <div class="lobby-voice-controls">
+                  <button id="btn-lobby-mic" type="button" class="btn btn-secondary btn-sm voice-btn">
+                    <svg class="ico ico-xs ico-mic-on" aria-hidden="true"><use href="#ico-mic"/></svg>
+                    <svg class="ico ico-xs ico-mic-off" aria-hidden="true"><use href="#ico-mic-off"/></svg>
+                    <span class="btn-label">Join Voice</span>
+                  </button>
+                  <button id="btn-lobby-ptt" type="button" class="btn btn-secondary btn-sm ptt-btn hidden" aria-label="Hold to talk">
+                    <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-mic"/></svg>
+                    <span class="btn-label">Hold to Talk</span>
+                  </button>
+                  <div id="lobby-voice-mode" class="segmented segmented-sm" role="group" aria-label="Microphone mode">
+                    <button type="button" class="seg-btn" data-voice-mode="open">Open Mic</button>
+                    <button type="button" class="seg-btn" data-voice-mode="ptt">PTT (V)</button>
+                  </div>
+                  <button id="btn-lobby-mic-leave" type="button" class="icon-btn hidden" title="Disconnect microphone" aria-label="Disconnect microphone">Off</button>
+                </div>
+              </div>
+              <div id="lobby-voice-error" class="voice-inline-error hidden" role="status"></div>
+              <div class="lobby-video-bar">
+                <label for="lobby-video-select" class="heading-with-ico">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-film"/></svg>
+                  <span>Victory Video</span>
+                </label>
+                <div class="lobby-video-controls">
+                  <select id="lobby-video-select" class="video-select"></select>
+                  <button id="btn-lobby-video-preview" type="button" class="btn btn-ghost btn-sm" title="Preview selected video" aria-label="Preview selected video">
+                    <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-play"/></svg>
+                  </button>
+                </div>
+              </div>
+              <p id="lobby-hint" class="muted small-note">
+                Everyone clicks Ready to start voting. Play solo for practice!
+              </p>
+            </div>
+
+            <div class="card qr-card">
+              <h2 class="heading-with-ico">
+                <svg class="ico" aria-hidden="true"><use href="#ico-qr"/></svg>
+                <span>Invite Friends</span>
+              </h2>
+              <div class="qr-wrap">
+                <img id="lobby-qr" alt="QR code to join room" />
+              </div>
+              <div id="lobby-lan-url" class="lan-url">Loading address...</div>
+              <div id="lobby-lan-note" class="muted small-note">
+                Friends on the same Wi-Fi can scan or open the address above.
+              </div>
+            </div>
+          </div>
+
+          <div class="card controls-strip">
+            <span><kbd>←</kbd><kbd>→</kbd> Move</span>
+            <span><kbd>↑</kbd>/<kbd>X</kbd> Rotate CW</span>
+            <span><kbd>Z</kbd> Rotate CCW</span>
+            <span><kbd>↓</kbd> Soft Drop</span>
+            <span><kbd>Space</kbd> Hard Drop</span>
+            <span><kbd>C</kbd>/<kbd>Shift</kbd> Hold</span>
+            <span><kbd>Tab</kbd> / Click Target</span>
+            <span><kbd>1–9</kbd> Soundboard / Emotes</span>
+            <span><kbd>V</kbd> Push-to-Talk</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- VOTING SCREEN -->
+      <section id="screen-voting" class="screen hidden">
+        <div class="voting-shell">
+          <header class="voting-header">
+            <div>
+              <h2 id="voting-title">Vote for Match Settings</h2>
+              <p id="voting-subtitle" class="muted">
+                Click one choice in each column. Most votes wins; ties break at random.
+              </p>
+            </div>
+            <div class="voting-header-right">
+              <div id="voting-voice-wrap" class="voice-mini-wrap">
+                <button id="btn-voting-mic" type="button" class="icon-btn voice-btn" title="Voice chat microphone" aria-label="Toggle microphone">
+                  <svg class="ico ico-xs ico-mic-on" aria-hidden="true"><use href="#ico-mic"/></svg>
+                  <svg class="ico ico-xs ico-mic-off" aria-hidden="true"><use href="#ico-mic-off"/></svg>
+                  <span class="btn-label">Mic</span>
+                </button>
+                <button id="btn-voting-ptt" type="button" class="icon-btn ptt-btn hidden" title="Hold to talk (V)" aria-label="Hold to talk">
+                  <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-mic"/></svg>
+                  <span class="btn-label">Talk</span>
+                </button>
+              </div>
+              <div class="timer-pill">
+                <svg class="ico" aria-hidden="true"><use href="#ico-clock"/></svg>
+                <span id="voting-timer">20s</span>
+              </div>
+            </div>
+          </header>
+          <div class="progress-track">
+            <div id="voting-progress" class="progress-fill"></div>
+          </div>
+
+          <div id="voting-status-bar" class="voting-status-bar"></div>
+
+          <div class="voting-groups">
+            <div class="vote-group">
+              <div class="vote-group-head">
+                <h3>
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-grid"/></svg>
+                  <span>Map</span>
+                </h3>
+                <span id="vote-status-map" class="vote-col-status">Choose 1</span>
+              </div>
+              <div id="vote-maps" class="vote-options"></div>
+            </div>
+            <div class="vote-group">
+              <div class="vote-group-head">
+                <h3>
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-gauge"/></svg>
+                  <span>Difficulty</span>
+                </h3>
+                <span id="vote-status-diff" class="vote-col-status">Choose 1</span>
+              </div>
+              <div id="vote-difficulties" class="vote-options"></div>
+            </div>
+            <div id="vote-group-mode" class="vote-group">
+              <div class="vote-group-head">
+                <h3>
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-crosshair"/></svg>
+                  <span>Attack Mode</span>
+                </h3>
+                <span id="vote-status-mode" class="vote-col-status">Choose 1</span>
+              </div>
+              <div id="vote-modes" class="vote-options"></div>
+            </div>
+            <div id="vote-group-flow" class="vote-group">
+              <div class="vote-group-head">
+                <h3>
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-shuffle"/></svg>
+                  <span>Flow</span>
+                </h3>
+                <span id="vote-status-flow" class="vote-col-status">Choose 1</span>
+              </div>
+              <div id="vote-flows" class="vote-options"></div>
+            </div>
+          </div>
+
+          <div id="voting-group-actions" class="voting-solo-actions hidden">
+            <button id="btn-vote-keep-prev" type="button" class="btn btn-primary">
+              <svg class="ico" aria-hidden="true"><use href="#ico-check"/></svg>
+              <span class="btn-label">Keep Previous Votes</span>
+            </button>
+          </div>
+          <div id="voting-solo-actions" class="voting-solo-actions hidden">
+            <button id="btn-vote-start" type="button" class="btn btn-primary">
+              <svg class="ico" aria-hidden="true"><use href="#ico-play"/></svg>
+              <span class="btn-label">Start Practice</span>
+            </button>
+            <button id="btn-vote-leave" type="button" class="btn btn-ghost">
+              <svg class="ico" aria-hidden="true"><use href="#ico-logout"/></svg>
+              <span class="btn-label">Back to Home</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- MATCH SCREEN -->
+      <section id="screen-match" class="screen screen-match hidden">
+        <div class="match-topbar">
+          <div class="topbar-left">
+            <span id="match-meta-pill" class="meta-pill">Standard · Normal · Everyone</span>
+            <span id="chaos-timer-pill" class="chaos-timer-pill hidden" title="Time until next Chaos flow shift">✦ 30s</span>
+            <div id="attack-banner" class="attack-banner"></div>
+          </div>
+
+          <div class="topbar-right">
+            <div id="soundboard-feed" class="sb-feed"></div>
+            <div id="match-voice-wrap" class="voice-mini-wrap">
+              <button id="btn-match-mic" class="icon-btn voice-btn" type="button" title="Voice chat microphone" aria-label="Toggle microphone">
+                <svg class="ico ico-xs ico-mic-on" aria-hidden="true"><use href="#ico-mic"/></svg>
+                <svg class="ico ico-xs ico-mic-off" aria-hidden="true"><use href="#ico-mic-off"/></svg>
+                <span class="btn-label">MIC</span>
+              </button>
+              <button id="btn-match-ptt" class="icon-btn ptt-btn hidden" type="button" title="Hold to talk (V)" aria-label="Hold to talk">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-mic"/></svg>
+                <span class="btn-label">TALK</span>
+              </button>
+            </div>
+            <div class="audio-group" title="Soundboard Volume">
+              <button id="btn-mute-sb" class="icon-btn" type="button" aria-label="Mute soundboard">
+                <svg class="ico ico-xs ico-on" aria-hidden="true"><use href="#ico-volume"/></svg>
+                <svg class="ico ico-xs ico-off" aria-hidden="true"><use href="#ico-volume-x"/></svg>
+                <span class="btn-label">SB</span>
+              </button>
+              <input id="slider-sb" type="range" min="0" max="1" step="0.05" value="0.7" />
+            </div>
+            <div class="audio-group" title="Game SFX Volume">
+              <button id="btn-mute-sfx" class="icon-btn" type="button" aria-label="Mute game SFX">
+                <svg class="ico ico-xs ico-on" aria-hidden="true"><use href="#ico-volume"/></svg>
+                <svg class="ico ico-xs ico-off" aria-hidden="true"><use href="#ico-volume-x"/></svg>
+                <span class="btn-label">SFX</span>
+              </button>
+              <input id="slider-sfx" type="range" min="0" max="1" step="0.05" value="0.6" />
+            </div>
+            <button id="btn-match-settings" class="icon-btn" type="button" title="Settings">
+              <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-sliders"/></svg>
+              <span class="btn-label">Settings</span>
+            </button>
+            <button id="btn-match-leave" class="icon-btn" type="button" title="Leave match">
+              <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-logout"/></svg>
+              <span class="btn-label">Leave</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="phaser-mount" class="phaser-mount">
+          <div id="board-video-layer" class="board-video-layer" aria-live="polite">
+            <div id="showcase-control-bar" class="showcase-control-bar hidden">
+              <span id="showcase-bar-label" class="showcase-bar-label">MATCH OVER</span>
+              <div class="showcase-bar-actions">
+                <button id="btn-showcase-mute" type="button" class="icon-btn">SOUND</button>
+                <button id="btn-showcase-next" type="button" class="btn btn-primary btn-sm">Skip to Rankings →</button>
+              </div>
+            </div>
+            <div id="board-video-cards" class="board-video-cards"></div>
+          </div>
+        </div>
+
+        <div class="match-bottombar">
+          <div id="keybar-items" class="keybar-items"></div>
+          <div id="keybar-hint" class="keybar-hint"></div>
+        </div>
+
+        <div id="touch-controls" class="touch-controls" aria-label="Touch controls">
+          <div id="touch-quick-tray" class="touch-quick-tray hidden"></div>
+          <div class="touch-util-row">
+            <button id="tbtn-hold" type="button" class="touch-util-btn">Hold</button>
+            <button id="tbtn-target" type="button" class="touch-util-btn hidden">Target</button>
+            <button id="tbtn-mic" type="button" class="touch-util-btn hidden">Mic</button>
+            <button id="tbtn-tray" type="button" class="touch-util-btn">Sounds</button>
+          </div>
+          <div class="touch-main-row">
+            <div class="touch-cluster">
+              <button id="tbtn-left" type="button" class="touch-btn" aria-label="Move left">◀</button>
+              <button id="tbtn-down" type="button" class="touch-btn" aria-label="Soft drop">▼</button>
+              <button id="tbtn-right" type="button" class="touch-btn" aria-label="Move right">▶</button>
+            </div>
+            <div class="touch-cluster">
+              <button id="tbtn-ccw" type="button" class="touch-btn" aria-label="Rotate left">↺</button>
+              <button id="tbtn-cw" type="button" class="touch-btn" aria-label="Rotate right">↻</button>
+              <button id="tbtn-drop" type="button" class="touch-btn touch-btn-drop" aria-label="Hard drop">⤓ DROP</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RESULTS SCREEN -->
+      <section id="screen-results" class="screen hidden">
+        <div class="card results-card">
+          <header id="results-hero" class="results-hero is-winner">
+            <div id="results-hero-icon" class="results-hero-icon" aria-hidden="true">
+              <svg class="ico"><use href="#ico-trophy"/></svg>
+            </div>
+            <div id="results-rank-badge" class="results-rank-badge">WINNER</div>
+            <h2 id="results-title">Winner</h2>
+            <p id="results-subtitle" class="results-subtitle"></p>
+          </header>
+
+          <div class="results-table-wrap">
+            <table class="results-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Player</th>
+                  <th class="num">Score</th>
+                  <th class="num">Lines</th>
+                  <th class="num">Sent</th>
+                  <th class="num">Time</th>
+                </tr>
+              </thead>
+              <tbody id="results-body"></tbody>
+            </table>
+          </div>
+
+          <div class="play-again-box">
+            <div class="play-again-head">
+              <strong id="results-pa-title">Play Again?</strong>
+              <div class="play-again-head-right">
+                <div id="results-voice-wrap" class="voice-mini-wrap">
+                  <button id="btn-results-mic" type="button" class="icon-btn voice-btn" title="Voice chat microphone" aria-label="Toggle microphone">
+                    <svg class="ico ico-xs ico-mic-on" aria-hidden="true"><use href="#ico-mic"/></svg>
+                    <svg class="ico ico-xs ico-mic-off" aria-hidden="true"><use href="#ico-mic-off"/></svg>
+                    <span class="btn-label">Mic</span>
+                  </button>
+                  <button id="btn-results-ptt" type="button" class="icon-btn ptt-btn hidden" title="Hold to talk (V)" aria-label="Hold to talk">
+                    <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-mic"/></svg>
+                    <span class="btn-label">Talk</span>
+                  </button>
+                </div>
+                <span class="muted">
+                  <span id="results-pa-prefix">Everyone must vote within</span>
+                  <span id="results-timer">20s</span>
+                </span>
+              </div>
+            </div>
+            <div id="results-prev-settings" class="pa-prev-settings"></div>
+            <div class="play-again-actions">
+              <button id="btn-pa-same" type="button" class="btn btn-primary">
+                <svg class="ico" aria-hidden="true"><use href="#ico-rotate-cw"/></svg>
+                <span class="btn-label">Play Again (Same)</span>
+              </button>
+              <button id="btn-pa-revote" type="button" class="btn btn-secondary">
+                <svg class="ico" aria-hidden="true"><use href="#ico-vote"/></svg>
+                <span class="btn-label">Vote Again</span>
+              </button>
+              <button id="btn-pa-no" type="button" class="btn btn-ghost">
+                <svg class="ico" aria-hidden="true"><use href="#ico-logout"/></svg>
+                <span class="btn-label">No (Lobby)</span>
+              </button>
+              <button id="btn-replay-showcase" type="button" class="btn btn-ghost hidden">
+                <svg class="ico" aria-hidden="true"><use href="#ico-film"/></svg>
+                <span class="btn-label">Replay Victory Video</span>
+              </button>
+            </div>
+            <div id="play-again-votes" class="pa-votes"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CHAOS FLOW PICK OVERLAY -->
+      <div id="overlay-flow-pick" class="modal-backdrop hidden">
+        <div class="card flow-pick-card">
+          <div class="flow-pick-head">
+            <div>
+              <div class="flow-pick-trigger">
+                <span id="flow-pick-trigger-dot" class="color-dot"></span>
+                <span id="flow-pick-trigger-text">CHAOS SHIFT</span>
+              </div>
+              <h2>
+                <svg class="ico" aria-hidden="true"><use href="#ico-shuffle"/></svg>
+                <span>Choose Next Flow</span>
+              </h2>
+            </div>
+            <div class="timer-pill">
+              <svg class="ico" aria-hidden="true"><use href="#ico-clock"/></svg>
+              <span id="flow-pick-timer">8s</span>
+            </div>
+          </div>
+          <div class="progress-track">
+            <div id="flow-pick-progress" class="progress-fill"></div>
+          </div>
+          <p id="flow-pick-subtitle" class="muted small-inline">
+            Match paused — pick the next gravity direction.
+          </p>
+          <div id="flow-pick-options" class="flow-pick-grid"></div>
+        </div>
+      </div>
+
+      <!-- DUAL-SCREEN PODIUM VIDEO SHOWCASE -->
+      <div id="overlay-podium-showcase" class="modal-backdrop hidden">
+        <div class="podium-shell">
+          <div class="podium-topbar">
+            <span id="podium-phase-label" class="podium-phase-label">PODIUM HIGHLIGHTS</span>
+            <div class="podium-topbar-actions">
+              <button id="btn-podium-mute" type="button" class="icon-btn">SOUND</button>
+              <button id="btn-podium-next" type="button" class="btn btn-primary btn-sm">Skip to Rankings →</button>
+            </div>
+          </div>
+
+          <div id="podium-stage-grid" class="podium-stage-grid">
+            <div id="podium-winner-stage" class="podium-stage podium-stage-winner">
+              <div class="podium-stage-head">
+                <span id="podium-winner-badge" class="podium-badge is-gold">🏆 WINNER · 1ST PLACE</span>
+                <div class="podium-player-meta">
+                  <strong id="podium-winner-name">Winner</strong>
+                  <span id="podium-winner-score" class="muted">0 pts</span>
+                </div>
+              </div>
+              <div class="podium-video-frame">
+                <video id="podium-winner-video" playsinline preload="auto"></video>
+                <div id="podium-winner-slate" class="podium-slate hidden">UP NEXT</div>
+                <button id="btn-podium-winner-sound" type="button" class="tap-sound-pill hidden">🔊 Tap for Sound</button>
+              </div>
+            </div>
+
+            <div id="podium-runnerup-stage" class="podium-stage podium-stage-runnerup">
+              <div class="podium-stage-head">
+                <span id="podium-runnerup-badge" class="podium-badge is-silver">2ND PLACE</span>
+                <div class="podium-player-meta">
+                  <strong id="podium-runnerup-name">Runner-Up</strong>
+                  <span id="podium-runnerup-score" class="muted">0 pts</span>
+                </div>
+              </div>
+              <div class="podium-video-frame">
+                <video id="podium-runnerup-video" playsinline preload="auto"></video>
+                <div id="podium-runnerup-slate" class="podium-slate hidden">NO CLIP</div>
+                <button id="btn-podium-runnerup-sound" type="button" class="tap-sound-pill hidden">🔊 Tap for Sound</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SETTINGS MODAL -->
+      <div id="overlay-settings" class="modal-backdrop hidden">
+        <div class="card settings-card">
+          <div class="settings-head">
+            <div>
+              <h2 class="heading-with-ico">
+                <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
+                <span>Media, Soundboard &amp; Settings</span>
+              </h2>
+              <p class="muted small-inline">Pick up to 10 sounds (keys 1–9, 0) and your Victory video for winning matches.</p>
+            </div>
+            <button id="btn-settings-done" type="button" class="btn btn-primary btn-sm">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-check"/></svg>
+              <span class="btn-label">Done</span>
+            </button>
+          </div>
+
+          <div class="settings-scroll">
+            <div class="settings-audio-row settings-audio-row-4">
+              <div class="settings-audio-item">
+                <label for="settings-slider-sb">Soundboard</label>
+                <div class="settings-slider-wrap">
+                  <button id="settings-btn-mute-sb" class="icon-btn" type="button">
+                    <svg class="ico ico-xs ico-on" aria-hidden="true"><use href="#ico-volume"/></svg>
+                    <svg class="ico ico-xs ico-off" aria-hidden="true"><use href="#ico-volume-x"/></svg>
+                    <span class="btn-label">SB</span>
+                  </button>
+                  <input id="settings-slider-sb" type="range" min="0" max="1" step="0.05" value="0.7" />
+                </div>
+              </div>
+              <div class="settings-audio-item">
+                <label for="settings-slider-sfx">Game SFX</label>
+                <div class="settings-slider-wrap">
+                  <button id="settings-btn-mute-sfx" class="icon-btn" type="button">
+                    <svg class="ico ico-xs ico-on" aria-hidden="true"><use href="#ico-volume"/></svg>
+                    <svg class="ico ico-xs ico-off" aria-hidden="true"><use href="#ico-volume-x"/></svg>
+                    <span class="btn-label">SFX</span>
+                  </button>
+                  <input id="settings-slider-sfx" type="range" min="0" max="1" step="0.05" value="0.6" />
+                </div>
+              </div>
+              <div class="settings-audio-item">
+                <label for="settings-slider-video">Video Audio</label>
+                <div class="settings-slider-wrap">
+                  <button id="settings-btn-mute-video" class="icon-btn" type="button">
+                    <svg class="ico ico-xs ico-on" aria-hidden="true"><use href="#ico-volume"/></svg>
+                    <svg class="ico ico-xs ico-off" aria-hidden="true"><use href="#ico-volume-x"/></svg>
+                    <span class="btn-label">VID</span>
+                  </button>
+                  <input id="settings-slider-video" type="range" min="0" max="1" step="0.05" value="0.8" />
+                </div>
+              </div>
+              <div class="settings-audio-item">
+                <label for="settings-slider-voice">Voice Chat</label>
+                <div class="settings-slider-wrap">
+                  <button id="settings-btn-mute-voice" class="icon-btn" type="button">
+                    <svg class="ico ico-xs ico-on" aria-hidden="true"><use href="#ico-headphones"/></svg>
+                    <svg class="ico ico-xs ico-off" aria-hidden="true"><use href="#ico-headphones-off"/></svg>
+                    <span class="btn-label">VC</span>
+                  </button>
+                  <input id="settings-slider-voice" type="range" min="0" max="1" step="0.05" value="0.9" />
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-touch-row settings-voice-row">
+              <div class="settings-voice-meta">
+                <span class="settings-touch-label heading-with-ico">
+                  <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-mic"/></svg>
+                  <span>Microphone Mode</span>
+                </span>
+                <span id="settings-voice-hint" class="muted small-inline">Open Mic: click Mic to mute or unmute.</span>
+              </div>
+              <div id="settings-voice-mode" class="segmented" role="group" aria-label="Microphone mode">
+                <button type="button" class="seg-btn" data-voice-mode="open">Open Mic</button>
+                <button type="button" class="seg-btn" data-voice-mode="ptt">Push-to-Talk (V)</button>
+              </div>
+            </div>
+
+            <div id="settings-voice-peers-section" class="settings-section hidden">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-users"/></svg>
+                <span>Room Voice Controls</span>
+              </div>
+              <div id="settings-voice-peers" class="settings-voice-peers"></div>
+            </div>
+
+            <div class="settings-touch-row">
+              <span class="settings-touch-label heading-with-ico">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-gamepad"/></svg>
+                <span>Touch Controls</span>
+              </span>
+              <div id="settings-touch-mode" class="segmented" role="group" aria-label="Touch controls mode">
+                <button type="button" class="seg-btn" data-mode="auto">Auto</button>
+                <button type="button" class="seg-btn" data-mode="on">On</button>
+                <button type="button" class="seg-btn" data-mode="off">Off</button>
+              </div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-palette"/></svg>
+                <span>Visual Theme</span>
+              </div>
+              <div id="theme-picker-grid" class="theme-picker-grid" role="group" aria-label="Visual themes"></div>
+            </div>
+
+            <div class="sb-toolbar">
+              <span id="sb-loadout-count" class="sb-count-pill">Selected: 10 / 10</span>
+              <div id="sb-presets" class="sb-presets"></div>
+              <button id="btn-sb-clear" type="button" class="btn btn-ghost btn-sm">Clear</button>
+            </div>
+
+            <div id="sb-settings-hint" class="inline-hint hidden">
+              Maximum 10 sounds selected. Unselect one to add another.
+            </div>
+
+            <div id="sb-custom-section" class="settings-section hidden">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-music"/></svg>
+                <span>Custom Audio (MEDIA/AUDIO)</span>
+              </div>
+              <div id="sb-custom-picker-grid" class="sb-picker-grid"></div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-music"/></svg>
+                <span>Built-in Sounds</span>
+              </div>
+              <div id="sb-picker-grid" class="sb-picker-grid"></div>
+            </div>
+
+            <div class="settings-section">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-film"/></svg>
+                <span>Victory Video (MEDIA/VIDEO)</span>
+              </div>
+              <div id="video-picker-grid" class="video-picker-grid"></div>
+              <div id="settings-video-preview-wrap" class="settings-video-preview hidden">
+                <div class="settings-video-preview-head">
+                  <span id="settings-video-preview-title">Preview</span>
+                  <button id="btn-settings-video-close" type="button" class="icon-btn">✕</button>
+                </div>
+                <video id="settings-video-preview-el" controls playsinline></video>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- RECONNECTING PILL -->
+      <div id="overlay-reconnect" class="reconnect-pill hidden">
+        <svg class="ico" aria-hidden="true"><use href="#ico-wifi-off"/></svg>
+        <span>Connection lost — reconnecting...</span>
+      </div>
+
+      <!-- SERVER CLOSED MODAL -->
+      <div id="overlay-closed" class="modal-backdrop hidden">
+        <div class="card modal-card">
+          <div class="modal-icon-circle is-danger" aria-hidden="true">
+            <svg class="ico"><use href="#ico-wifi-off"/></svg>
+          </div>
+          <h2>Connection Ended</h2>
+          <p id="overlay-closed-msg" class="muted">
+            The host closed the server. The match has ended.
+          </p>
+          <button id="btn-closed-rejoin" class="btn btn-secondary btn-full hidden">Try Rejoin Room</button>
+          <button id="btn-closed-home" class="btn btn-primary btn-full">Back to Home</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

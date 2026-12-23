@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: block-brawl
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node server/dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+    healthCheckPath: /api/health
