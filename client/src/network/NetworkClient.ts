@@ -288,12 +288,14 @@ export class NetworkClient {
     this.startKeepalive();
 
     room.onStateChange((state) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onStateChange(state as RoomStateView);
     });
 
     room.onMessage("welcome", (msg: WelcomeMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
@@ -301,12 +303,14 @@ export class NetworkClient {
     });
 
     room.onMessage("match_start", (msg: MatchStartMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onMatchStart(msg);
     });
 
     room.onMessage("board_sync", (msg: BoardSyncMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
@@ -314,12 +318,14 @@ export class NetworkClient {
     });
 
     room.onMessage("lock_ack", (msg: LockAckMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onLockAck(msg);
     });
 
     room.onMessage("garbage_incoming", (msg: GarbageIncomingMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
@@ -327,47 +333,54 @@ export class NetworkClient {
     });
 
     room.onMessage("attack_banner", (msg: AttackBannerMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onAttackBanner(msg);
     });
 
     room.onMessage("soundboard_play", (msg: SoundboardPlayMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onSoundboardPlay(msg);
     });
 
     room.onMessage("player_eliminated", (msg: PlayerEliminatedMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onPlayerEliminated(msg);
     });
 
     room.onMessage("match_showcase", (msg: MatchShowcaseMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onMatchShowcase(msg);
     });
 
     room.onMessage("voice_signal", (msg: VoiceSignalRelayMessage) => {
+      if (this.room !== room) return;
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       events.onVoiceSignal(msg);
     });
 
     room.onMessage("server_closing", (msg: ServerClosingMessage) => {
+      if (this.room !== room) return;
       this.serverClosed = true;
       this.serverCloseReason =
         msg?.reason || "The server restarted or was closed by the host. Create or join a room again.";
     });
 
     room.onDrop((code) => {
-      if (this.serverClosed || this.intentionalLeave) return;
+      if (this.room !== room || this.serverClosed || this.intentionalLeave) return;
       events.onDrop(code);
     });
 
     room.onReconnect(() => {
+      if (this.room !== room) return;
       if (room.reconnectionToken) {
         writeSession(STORAGE_KEYS.RECONNECT_TOKEN, room.reconnectionToken);
       }
@@ -376,6 +389,7 @@ export class NetworkClient {
     });
 
     room.onLeave((code) => {
+      if (this.room !== room) return;
       this.stopKeepalive();
       const wasIntentional = this.intentionalLeave;
       const savedToken = room.reconnectionToken || readSession(STORAGE_KEYS.RECONNECT_TOKEN) || "";
@@ -499,8 +513,12 @@ export class NetworkClient {
     this.room = null;
     removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
     if (room) {
+      const leaveTask = Promise.resolve()
+        .then(() => room.leave(true))
+        .catch(() => undefined);
+      await Promise.race([leaveTask, waitMs(600)]);
       try {
-        await room.leave(true);
+        room.removeAllListeners?.();
       } catch {
         // ignore
       }

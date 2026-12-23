@@ -1625,8 +1625,9 @@ function resetToHome(): void {
 
 async function leaveCurrentRoom(): Promise<void> {
   voice.disconnectAll(true);
-  await net.leaveRoom();
+  const leavePromise = net.leaveRoom();
   resetToHome();
+  await leavePromise;
 }
 
 function getNickname(): string {
@@ -1666,6 +1667,7 @@ async function updateQrCode(roomCode: string): Promise<void> {
 function attachNetworkHandlers() {
   return {
     onStateChange: (state: RoomStateView) => {
+      if (!net.currentRoom) return;
       currentState = state;
       voice.syncRoomPeers(state, net.sessionId);
       matchScene.syncRoomMeta(state);

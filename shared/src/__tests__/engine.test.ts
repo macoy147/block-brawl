@@ -245,13 +245,24 @@ describe("BoardEngine", () => {
     hard.elapsedMatchMs = 60 * 60 * 1000;
     expect(hard.getGravityIntervalMs()).toBe(70);
 
-    // Controlled soft drop: shouldn't drop a piece more than 1 row in 50ms
+    // Controlled soft drop: pressing soft drop with large leftover gravityTimerMs must NOT teleport multiple rows
     const sd = new BoardEngine("standard", "normal", 2);
     sd.spawnPieceOfType("T");
     const startY = sd.active!.y;
-    sd.tick(50, 1000, true, true);
-    expect(sd.active!.y).toBe(startY);
-    sd.tick(40, 1040, true, true);
-    expect(sd.active!.y).toBe(startY + 1);
+    sd.gravityTimerMs = 800; // simulate late press during normal gravity
+    sd.tick(16, 1016, true, true);
+    expect(sd.active!.y).toBe(startY + 1); // clamped to at most 1 row, never 6-10 rows!
+
+    // Immediate tap step drops exactly 1 row, awards softDropCells, and resets gravity timer
+    expect(sd.softDropStep()).toBe(true);
+    expect(sd.active!.y).toBe(startY + 2);
+    expect(sd.active!.softDropCells).toBe(2);
+    expect(sd.gravityTimerMs).toBe(0);
+
+    // Holding soft drop slides smoothly (~130ms per row on Normal)
+    sd.tick(60, 1076, true, true);
+    expect(sd.active!.y).toBe(startY + 2);
+    sd.tick(75, 1151, true, true);
+    expect(sd.active!.y).toBe(startY + 3);
   });
 });

@@ -143,6 +143,9 @@ export class MatchScene extends Phaser.Scene {
   private lastCountdownShown = -1;
   private lastPoseSentAt = 0;
   private lastPoseSig = "";
+  private slidePieceIndex = -1;
+  private slideLastY = -1;
+  private slideOffset = 0;
   private lastAliveReported = true;
   private textCache = new WeakMap<
     Phaser.GameObjects.Text,
@@ -384,6 +387,9 @@ export class MatchScene extends Phaser.Scene {
     this.lastCountdownShown = -1;
     this.lastPoseSentAt = 0;
     this.lastPoseSig = "";
+    this.slidePieceIndex = -1;
+    this.slideLastY = -1;
+    this.slideOffset = 0;
     this.usedHoldThisDrop = false;
     this.clearCalloutUntil = 0;
     this.lastAliveReported = true;
@@ -493,6 +499,9 @@ export class MatchScene extends Phaser.Scene {
     if (reason === "start" || reason === "reconnect" || reason === "resync" || reason === "flow-shift") {
       this.usedHoldThisDrop = false;
       this.lastPoseSig = "";
+      this.slidePieceIndex = -1;
+      this.slideLastY = -1;
+      this.slideOffset = 0;
     }
     if (engine.alive !== this.lastAliveReported) {
       this.lastAliveReported = engine.alive;
@@ -550,7 +559,11 @@ export class MatchScene extends Phaser.Scene {
   }
 
   public setVirtualSoftDrop(down: boolean): void {
-    this.heldSoftDrop = down && this.phase === "playing" && Boolean(this.localEngine?.alive);
+    const active = down && this.phase === "playing" && Boolean(this.localEngine?.alive);
+    if (active && !this.heldSoftDrop && this.localEngine?.softDropStep()) {
+      this.callbacks.onPlaySfx("sfx-move");
+    }
+    this.heldSoftDrop = active;
   }
 
   public triggerRotate(dir: 1 | -1): void {
@@ -562,6 +575,9 @@ export class MatchScene extends Phaser.Scene {
     if (this.phase !== "playing" || !this.localEngine?.alive || !this.localEngine.active) return;
     if (this.localEngine.holdPiece()) {
       this.usedHoldThisDrop = true;
+      this.slidePieceIndex = -1;
+      this.slideLastY = -1;
+      this.slideOffset = 0;
       this.callbacks.onPlaySfx("sfx-rotate");
     }
   }
@@ -633,6 +649,9 @@ export class MatchScene extends Phaser.Scene {
         this.setCanonicalLateral(1, true);
         break;
       case "soft-drop":
+        if (!this.heldSoftDrop && this.localEngine.softDropStep()) {
+          this.callbacks.onPlaySfx("sfx-move");
+        }
         this.heldSoftDrop = true;
         break;
       case "rotate-cw":
@@ -648,6 +667,9 @@ export class MatchScene extends Phaser.Scene {
       case "hold":
         if (!e.repeat && this.localEngine.holdPiece()) {
           this.usedHoldThisDrop = true;
+          this.slidePieceIndex = -1;
+          this.slideLastY = -1;
+          this.slideOffset = 0;
           this.callbacks.onPlaySfx("sfx-rotate");
         }
         break;
@@ -707,6 +729,9 @@ export class MatchScene extends Phaser.Scene {
     const res = engine.hardDrop(this.callbacks.getServerNow(), this.isSolo);
     this.usedHoldThisDrop = false;
     this.lastPoseSig = "";
+    this.slidePieceIndex = -1;
+    this.slideLastY = -1;
+    this.slideOffset = 0;
     this.callbacks.onPlaySfx("sfx-drop");
 
     this.callbacks.onPieceLock({
@@ -777,6 +802,7 @@ export class MatchScene extends Phaser.Scene {
   private getOpponents(state: RoomStateView | null): OpponentView[] {
     if (!state || !state.players) return [];
     const myId = this.callbacks.getMySessionId();
+    if (!myId) return [];
     const list: OpponentView[] = [];
     state.players.forEach((p: PlayerStateView, sid: string) => {
       if (sid === myId) return;
@@ -821,8 +847,10 @@ export class MatchScene extends Phaser.Scene {
   override update(_time: number, rawDelta: number): void {
     const dt = Math.min(rawDelta, 50);
     const state = this.callbacks.getRoomState();
+    const myId = this.callbacks.getMySessionId();
     const shouldRender =
       state &&
+      Boolean(myId) &&
       (this.phase === "playing" ||
         this.phase === "countdown" ||
         this.phase === "flow_pick" ||
@@ -884,6 +912,26 @@ export class MatchScene extends Phaser.Scene {
         this.handleLockFeedback(step.locked);
       } else if (this.localEngine.active) {
         const a = this.localEngine.active;
+        // Track downward 1-cell steps for smooth sub-cell visual glide
+        if (
+          this.localEngine.pieceIndex === this.slidePieceIndex &&
+          a.y === this.slideLastY + 1
+        ) {
+          this.slideOffset = 0.72;
+        } else if (
+          this.localEngine.pieceIndex !== this.slidePieceIndex ||
+          a.y !== this.slideLastY
+        ) {
+          this.slideOffset = 0;
+        }
+        this.slidePieceIndex = this.localEngine.pieceIndex;
+        this.slideLastY = a.y;
+        if (this.localEngine.isGrounded()) {
+          this.slideOffset = 0;
+        } else if (this.slideOffset > 0) {
+          this.slideOffset = Math.max(0, this.slideOffset - dt / 85);
+        }
+
         const poseSig = `${a.type}|${a.x}|${a.y}|${a.rot}`;
         const nowPerf = performance.now();
         if (poseSig !== this.lastPoseSig && nowPerf - this.lastPoseSentAt >= POSE_INTERVAL_MS) {
@@ -1799,13 +1847,15 @@ export class MatchScene extends Phaser.Scene {
           g.strokeRect(b.x + vc * cs + 1.5, b.y + vr * cs + 1.5, cs - 2, cs - 2);
         }
 
-        // Active piece (+ Pop Ink flat rounded pill speed-trail behind it)
+        // Active piece (+ Pop Ink flat rounded pill speed-trail behind it + smooth sub-cell glide)
         const activeCells = getPieceCells(engine.active.type, engine.active.x, engine.active.y, engine.active.rot);
         this.drawPopInkTrail(b, cs, activeCells, color, mapCols, engine.visibleRows, flow);
+        const glide = engine.isGrounded() ? 0 : this.slideOffset;
         for (const [cx, cy] of activeCells) {
           const visY = cy - HIDDEN_ROWS;
           if (visY < 0 || visY >= engine.visibleRows) continue;
-          const { vc, vr } = logicalToVisualCell(cx, visY, mapCols, mapRows, flow);
+          const glidedY = Math.max(0, visY - glide);
+          const { vc, vr } = logicalToVisualCell(cx, glidedY, mapCols, mapRows, flow);
           this.drawStyledCell(b.x + vc * cs, b.y + vr * cs, cs, color, 1, {
             isPiece: true,
           });

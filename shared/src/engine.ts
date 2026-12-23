@@ -266,6 +266,14 @@ export class BoardEngine {
     return "mini";
   }
 
+  softDropStep(): boolean {
+    if (!this.active || !this.alive || this.isGrounded()) return false;
+    if (!this.move(0, 1)) return false;
+    this.active.softDropCells += 1;
+    this.gravityTimerMs = 0;
+    return true;
+  }
+
   tick(
     dtMs: number,
     nowMs: number,
@@ -276,11 +284,17 @@ export class BoardEngine {
     this.elapsedMatchMs += dtMs;
 
     const baseInterval = this.getGravityIntervalMs();
-    const interval = softDropHeld ? Math.max(55, Math.min(baseInterval / 6, 85)) : baseInterval;
+    const interval = softDropHeld
+      ? Math.min(baseInterval, Math.max(95, Math.min(baseInterval / 4, 130)))
+      : baseInterval;
     let movedDown = false;
 
     if (!this.isGrounded()) {
       this.gravityTimerMs += dtMs;
+      // Never dump leftover normal-gravity time into multiple soft-drop rows in one frame
+      if (softDropHeld && this.gravityTimerMs > interval) {
+        this.gravityTimerMs = interval;
+      }
       while (this.gravityTimerMs >= interval) {
         this.gravityTimerMs -= interval;
         if (this.canPlace(this.active.type, this.active.x, this.active.y + 1, this.active.rot)) {
