@@ -67,6 +67,27 @@ function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+export function isRoomGoneError(err: unknown): boolean {
+  const code = (err as { code?: number } | null)?.code;
+  if (code === 522 || code === 4212 || code === 404) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /\b522\b|not found|disposed|is locked|already in progress/i.test(msg);
+}
+
+export function formatJoinError(err: unknown, fallback: string): string {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (/\b522\b|not found|disposed/i.test(msg)) {
+    return "Room not found or has already ended. Check the code or create a new room.";
+  }
+  if (/already in progress/i.test(msg)) {
+    return "That match is already in progress.";
+  }
+  if (/full/i.test(msg)) {
+    return "That room is full (8 / 8 players).";
+  }
+  return msg || fallback;
+}
+
 export class NetworkClient {
   private readonly sdk: Client;
   private room: Room | null = null;
@@ -357,6 +378,7 @@ export class NetworkClient {
         }
       }
 
+      let roomGone = false;
       const delays = [1000, 1500];
       for (const delayMs of delays) {
         if (this.intentionalLeave || this.serverClosed) {
@@ -377,9 +399,16 @@ export class NetworkClient {
           });
           finishSuccess(recovered);
           return;
-        } catch {
+        } catch (err: unknown) {
+          if (isRoomGoneError(err)) {
+            roomGone = true;
+            break;
+          }
           // Retry once more or surface modal
         }
+      }
+      if (roomGone) {
+        this.lastJoinParams = null;
       }
     } finally {
       if (this.recovering) {
@@ -391,7 +420,9 @@ export class NetworkClient {
     removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
     const reason =
       this.serverCloseReason ||
-      "Connection lost and the room could not be reached. The server may have restarted or the room ended.";
+      (this.lastJoinParams === null
+        ? "This room has ended. Create a new room or join another code."
+        : "Connection lost and the room could not be reached. The server may have restarted or the room ended.");
     events.onLeave(code, true, reason);
   }
 

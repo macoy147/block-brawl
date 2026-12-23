@@ -24,6 +24,7 @@ export interface VoiceManagerCallbacks {
   sendVoiceState: (msg: VoiceStateMessage) => void;
   sendVoiceSignal: (msg: VoiceSignalMessage) => void;
   onUiChange: (snap: VoiceUiSnapshot) => void;
+  getAudioContext?: () => AudioContext | null;
 }
 
 interface PeerEntry {
@@ -35,6 +36,7 @@ interface PeerEntry {
   pendingIce: RTCIceCandidateInit[];
   audioEl: HTMLAudioElement;
   iceRestartAttempted: boolean;
+  negotiateTimer: number | null;
 }
 
 const RTC_ICE_SERVERS: RTCIceServer[] = [
@@ -43,9 +45,11 @@ const RTC_ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.cloudflare.com:3478" },
 ];
 
-const VAD_POLL_MS = 120;
-const VAD_RMS_THRESHOLD = 0.028;
-const VAD_HOLD_MS = 260;
+const VAD_POLL_MS = 200;
+const VAD_RMS_THRESHOLD = 0.038;
+const VAD_HOLD_MS = 450;
+const VOICE_STATE_MIN_GAP_MS = 350;
+const VOICE_MAX_BITRATE_BPS = 32_000;
 
 export function computeEffectiveVoiceMuted(
   joined: boolean,
@@ -96,6 +100,7 @@ export class VoiceManager {
   private lastRoomState: RoomStateView | null = null;
 
   private vadCtx: AudioContext | null = null;
+  private vadOwnsCtx = false;
   private vadAnalyser: AnalyserNode | null = null;
   private vadSource: MediaStreamAudioSourceNode | null = null;
   private vadTimer: number | null = null;
@@ -103,6 +108,8 @@ export class VoiceManager {
   private lastLoudAt = 0;
 
   private lastSentSig = "";
+  private lastSpeakingSentAt = 0;
+  private lastDesiredPeersSig = "";
 
   constructor(callbacks: VoiceManagerCallbacks) {
     this.callbacks = callbacks;
@@ -172,6 +179,20 @@ export class VoiceManager {
     const speaking = this.micJoined && !muted && this.speaking;
     const sig = `${this.micJoined}|${muted}|${speaking}`;
     if (!force && sig === this.lastSentSig) return;
+    const now = performance.now();
+    // Rate-limit speaking-only flickers so we never spam Colyseus state patches
+    const prevParts = this.lastSentSig.split("|");
+    const onlySpeakingChanged =
+      !force &&
+      prevParts.length === 3 &&
+      prevParts[0] === String(this.micJoined) &&
+      prevParts[1] === String(muted);
+    if (onlySpeakingChanged && now - this.lastSpeakingSentAt < VOICE_STATE_MIN_GAP_MS) {
+      return;
+    }
+    if (onlySpeakingChanged) {
+      this.lastSpeakingSentAt = now;
+    }
     this.lastSentSig = sig;
     this.callbacks.sendVoiceState({ joined: this.micJoined, muted, speaking });
   }
@@ -409,13 +430,20 @@ export class VoiceManager {
   private startVad(stream: MediaStream): void {
     this.stopVad();
     if (typeof window === "undefined") return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
 
     try {
-      const ctx = new AudioCtx();
+      // Reuse the game's existing AudioContext to avoid opening a second OS audio stream
+      const sharedCtx = this.callbacks.getAudioContext?.() ?? null;
+      let ctx: AudioContext | null = sharedCtx;
+      let ownsCtx = false;
+      if (!ctx) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        ctx = new AudioCtx();
+        ownsCtx = true;
+      }
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => {});
       }
@@ -425,6 +453,7 @@ export class VoiceManager {
       source.connect(analyser);
 
       this.vadCtx = ctx;
+      this.vadOwnsCtx = ownsCtx;
       this.vadSource = source;
       this.vadAnalyser = analyser;
       this.vadBuf = new Uint8Array(new ArrayBuffer(analyser.fftSize));
@@ -479,10 +508,11 @@ export class VoiceManager {
     } catch {
       // ignore
     }
-    if (this.vadCtx) {
+    if (this.vadCtx && this.vadOwnsCtx) {
       void this.vadCtx.close().catch(() => {});
     }
     this.vadCtx = null;
+    this.vadOwnsCtx = false;
     this.vadSource = null;
     this.vadAnalyser = null;
     this.vadBuf = null;
@@ -494,17 +524,25 @@ export class VoiceManager {
       if (this.peers.size > 0 || this.micJoined) {
         this.disconnectAll(false);
       }
+      this.lastDesiredPeersSig = "";
       return;
     }
 
     this.mySessionId = mySessionId;
-    const desired = new Set<string>();
+    const desiredIds: string[] = [];
     state.players.forEach((p) => {
       if (p.connected && p.sessionId !== mySessionId && (this.micJoined || p.voiceJoined)) {
-        desired.add(p.sessionId);
+        desiredIds.push(p.sessionId);
       }
     });
+    desiredIds.sort();
+    const desiredSig = `${mySessionId}|${this.micJoined}|${desiredIds.join(",")}`;
+    if (desiredSig === this.lastDesiredPeersSig) {
+      return;
+    }
+    this.lastDesiredPeersSig = desiredSig;
 
+    const desired = new Set<string>(desiredIds);
     let changed = false;
     for (const sid of Array.from(this.peers.keys())) {
       if (!desired.has(sid)) {
@@ -533,6 +571,19 @@ export class VoiceManager {
     }
   }
 
+  private capSenderBitrate(sender: RTCRtpSender): void {
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = VOICE_MAX_BITRATE_BPS;
+      void sender.setParameters(params).catch(() => {});
+    } catch {
+      // Optional optimization; ignore unsupported browsers
+    }
+  }
+
   private async attachLocalTrackToPeer(entry: PeerEntry, track: MediaStreamTrack): Promise<void> {
     const audioTransceiver = entry.pc
       .getTransceivers()
@@ -544,9 +595,11 @@ export class VoiceManager {
         audioTransceiver.direction = "sendonly";
       }
       await audioTransceiver.sender.replaceTrack(track);
+      this.capSenderBitrate(audioTransceiver.sender);
       return;
     }
-    entry.pc.addTrack(track, this.localStream!);
+    const sender = entry.pc.addTrack(track, this.localStream!);
+    this.capSenderBitrate(sender);
   }
 
   private ensurePeer(peerSessionId: string): PeerEntry {
@@ -575,12 +628,14 @@ export class VoiceManager {
       pendingIce: [],
       audioEl,
       iceRestartAttempted: false,
+      negotiateTimer: null,
     };
     this.peers.set(peerSessionId, entry);
 
     const localTrack = this.localStream?.getAudioTracks()[0];
     if (localTrack && this.localStream) {
-      pc.addTrack(localTrack, this.localStream);
+      const sender = pc.addTrack(localTrack, this.localStream);
+      this.capSenderBitrate(sender);
     } else if (!entry.polite) {
       // Impolite peer initiates a recvonly offer so listeners hear friends immediately
       pc.addTransceiver("audio", { direction: "recvonly" });
@@ -613,23 +668,31 @@ export class VoiceManager {
       void entry.audioEl.play().catch(() => {});
     };
 
-    pc.onnegotiationneeded = async () => {
+    pc.onnegotiationneeded = () => {
       if (entry.makingOffer || pc.signalingState === "closed") return;
-      try {
-        entry.makingOffer = true;
-        await pc.setLocalDescription();
-        if (pc.localDescription?.sdp) {
-          this.callbacks.sendVoiceSignal({
-            toSessionId: peerSessionId,
-            kind: "offer",
-            sdp: pc.localDescription.sdp,
-          });
+      if (entry.negotiateTimer !== null) return;
+      // Coalesce bursty track/direction changes into a single clean SDP offer
+      entry.negotiateTimer = window.setTimeout(async () => {
+        entry.negotiateTimer = null;
+        if (entry.makingOffer || pc.signalingState === "closed" || !this.peers.has(peerSessionId)) {
+          return;
         }
-      } catch {
-        // Ignore transient negotiation race; polite glare handling resolves it
-      } finally {
-        entry.makingOffer = false;
-      }
+        try {
+          entry.makingOffer = true;
+          await pc.setLocalDescription();
+          if (pc.localDescription?.sdp) {
+            this.callbacks.sendVoiceSignal({
+              toSessionId: peerSessionId,
+              kind: "offer",
+              sdp: pc.localDescription.sdp,
+            });
+          }
+        } catch {
+          // Ignore transient negotiation race; polite glare handling resolves it
+        } finally {
+          entry.makingOffer = false;
+        }
+      }, 90);
     };
 
     pc.onconnectionstatechange = () => {
@@ -652,6 +715,10 @@ export class VoiceManager {
     const entry = this.peers.get(peerSessionId);
     if (!entry) return;
     this.peers.delete(peerSessionId);
+    if (entry.negotiateTimer !== null) {
+      window.clearTimeout(entry.negotiateTimer);
+      entry.negotiateTimer = null;
+    }
     try {
       entry.pc.onicecandidate = null;
       entry.pc.ontrack = null;
@@ -757,6 +824,7 @@ export class VoiceManager {
     this.error = "";
     this.mutedPeers.clear();
     this.lastSentSig = "";
+    this.lastDesiredPeersSig = "";
 
     if (notifyServer && wasJoined) {
       this.callbacks.sendVoiceState({ joined: false, muted: true, speaking: false });

@@ -45,7 +45,7 @@ import { AudioManager } from "./audio/AudioManager.js";
 import { VoiceManager, type VoiceMode, type VoiceUiSnapshot } from "./audio/VoiceManager.js";
 import { MatchScene } from "./game/MatchScene.js";
 import { VideoShowcaseController } from "./media/VideoShowcaseController.js";
-import { NetworkClient } from "./network/NetworkClient.js";
+import { NetworkClient, formatJoinError } from "./network/NetworkClient.js";
 import {
   THEMES,
   THEME_ORDER,
@@ -255,11 +255,14 @@ type TouchMode = "auto" | "on" | "off";
 const net = new NetworkClient();
 const audio = new AudioManager();
 let lastSettingsPeersSig = "";
+let lastVoiceUiSig = "";
+let lastMatchMetaSig = "";
 
 const voice = new VoiceManager({
   sendVoiceState: (msg) => net.sendVoiceState(msg),
   sendVoiceSignal: (msg) => net.sendVoiceSignal(msg),
   onUiChange: (snap) => renderVoiceUi(snap),
+  getAudioContext: () => audio.getAudioContext(),
 });
 
 let mediaCatalog: MediaCatalog = { audio: [], videos: [] };
@@ -901,8 +904,11 @@ settingsBtnMuteVideo.addEventListener("click", () => {
   settingsBtnMuteVideo.blur();
 });
 
-function renderVoiceUi(snap: VoiceUiSnapshot): void {
+function renderVoiceUi(snap: VoiceUiSnapshot, force = false): void {
   const isSolo = Boolean(currentState?.isSoloRoom);
+  const sig = `${isSolo}|${snap.joined}|${snap.muted}|${snap.speaking}|${snap.mode}|${snap.pttActive}|${snap.volume}|${snap.deafened}|${snap.error}`;
+  if (!force && sig === lastVoiceUiSig) return;
+  lastVoiceUiSig = sig;
   const showMini = !isSolo;
 
   votingVoiceWrap.classList.toggle("hidden", !showMini);
@@ -1562,7 +1568,11 @@ window.addEventListener("keydown", (e) => {
 });
 
 function showScreen(name: ScreenName): void {
+  const changed = currentScreen !== name;
   currentScreen = name;
+  if (!changed && !(name === "match" && !game)) {
+    return;
+  }
   screenHome.classList.toggle("hidden", name !== "home");
   screenLobby.classList.toggle("hidden", name !== "lobby");
   screenVoting.classList.toggle("hidden", name !== "voting");
@@ -1587,6 +1597,8 @@ function resetToHome(): void {
   lastResultsSig = "";
   lastKeybarSig = "";
   lastTraySig = "";
+  lastVoiceUiSig = "";
+  lastMatchMetaSig = "";
   trayOpen = false;
   touchQuickTray.classList.add("hidden");
   tbtnTray.classList.remove("active");
@@ -2371,28 +2383,35 @@ function renderVoting(state: RoomStateView): void {
 }
 
 function renderMatchChrome(state: RoomStateView): void {
-  const mapLabel = MAPS[state.mapId as MapId]?.label ?? "Standard";
-  const diffLabel = DIFFICULTIES[state.difficultyId as DifficultyId]?.label ?? "Normal";
-  const modeLabel =
-    (state.initialPlayerCount ?? 1) <= 1
-      ? "Practice"
-      : ATTACK_MODE_LABELS[state.attackMode as AttackMode]?.label ?? "Everyone";
   const activeFlow = (state.activeFlow || "down") as FlowDirection;
-  const flowLabel =
-    state.flowMode === "chaos"
-      ? `Chaos (${FLOW_DIRECTION_INFO[activeFlow].arrow})`
-      : FLOW_DIRECTION_INFO[activeFlow].shortLabel;
-  matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}`;
+  const metaSig = `${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${activeFlow}|${state.initialPlayerCount}`;
+  if (metaSig !== lastMatchMetaSig) {
+    lastMatchMetaSig = metaSig;
+    const mapLabel = MAPS[state.mapId as MapId]?.label ?? "Standard";
+    const diffLabel = DIFFICULTIES[state.difficultyId as DifficultyId]?.label ?? "Normal";
+    const modeLabel =
+      (state.initialPlayerCount ?? 1) <= 1
+        ? "Practice"
+        : ATTACK_MODE_LABELS[state.attackMode as AttackMode]?.label ?? "Everyone";
+    const flowLabel =
+      state.flowMode === "chaos"
+        ? `Chaos (${FLOW_DIRECTION_INFO[activeFlow].arrow})`
+        : FLOW_DIRECTION_INFO[activeFlow].shortLabel;
+    matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}`;
+    syncTouchControlsForFlow(activeFlow);
+  }
   syncChaosTimerPill(state);
 
   const me = state.players?.get(net.sessionId);
   if (me) {
-    localAlive = Boolean(me.alive);
+    const nextAlive = Boolean(me.alive);
+    if (nextAlive !== localAlive) {
+      localAlive = nextAlive;
+      syncTouchUtilityLabels();
+    }
   }
-  syncTouchControlsForFlow(activeFlow);
-  syncTouchUtilityLabels();
-  renderBottomKeybar(true);
-  if (trayOpen) renderTouchTray(true);
+  renderBottomKeybar(false);
+  if (trayOpen) renderTouchTray(false);
 }
 
 function renderBottomKeybar(force = false): void {
@@ -2682,7 +2701,7 @@ btnJoin.addEventListener("click", async () => {
   try {
     await net.joinRoom(code, getNickname(), attachNetworkHandlers(), selectedVideoId);
   } catch (err: unknown) {
-    showHomeError(err instanceof Error ? err.message : "Could not join room. Check the code and try again.");
+    showHomeError(formatJoinError(err, "Could not join room. Check the code and try again."));
   } finally {
     btnJoin.disabled = false;
   }
@@ -2788,9 +2807,10 @@ btnClosedRejoin.addEventListener("click", async () => {
     await net.retryJoinLastRoom(attachNetworkHandlers());
     overlayClosed.classList.add("hidden");
   } catch (err: unknown) {
-    const msg =
-      err instanceof Error ? err.message : "Could not rejoin room. It may have closed.";
-    overlayClosedMsg.textContent = `${msg} Try creating or joining a new room.`;
+    overlayClosedMsg.textContent = formatJoinError(
+      err,
+      "Could not rejoin room. It may have closed.",
+    );
     setBtnLabel(btnClosedRejoin, "Try Rejoin Room");
     btnClosedRejoin.disabled = false;
   }

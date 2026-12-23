@@ -150,6 +150,10 @@ export class AudioManager {
     void this.preloadAll();
   }
 
+  getAudioContext(): AudioContext | null {
+    return this.ensureContext();
+  }
+
   preloadAll(): Promise<void> {
     if (this.loadingPromise) return this.loadingPromise;
     const ctx = this.ensureContext();
