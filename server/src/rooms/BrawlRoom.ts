@@ -111,6 +111,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   override autoDispose = true;
 
   private engines = new Map<string, BoardEngine>();
+  private lastGarbageSigs = new Map<string, string>();
   private matchVideos = new Map<string, VideoClip | null>();
   private lastPlayerVotes = new Map<
     string,
@@ -255,10 +256,21 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       const player = this.state.players.get(client.sessionId);
       if (!player || !player.alive) return;
       if (!msg || typeof msg.type !== "string") return;
+      const nextX = Math.trunc(msg.x);
+      const nextY = Math.trunc(msg.y);
+      const nextRot = ((msg.rot | 0) % 4 + 4) % 4;
+      if (
+        player.activeType === msg.type &&
+        player.activeX === nextX &&
+        player.activeY === nextY &&
+        player.activeRot === nextRot
+      ) {
+        return;
+      }
       player.activeType = msg.type;
-      player.activeX = Math.trunc(msg.x);
-      player.activeY = Math.trunc(msg.y);
-      player.activeRot = ((msg.rot | 0) % 4 + 4) % 4;
+      player.activeX = nextX;
+      player.activeY = nextY;
+      player.activeRot = nextRot;
     });
 
     this.onMessage<PieceLockMessage>("piece_lock", (client, msg) => {
@@ -698,6 +710,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     this.cancelForfeitTimer(player.playerId);
     this.state.players.delete(client.sessionId);
     this.engines.delete(client.sessionId);
+    this.lastGarbageSigs.delete(client.sessionId);
     if (wasHost) this.reassignHost();
 
     if (this.state.phase === "lobby") {
@@ -710,6 +723,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   override async onDispose(): Promise<void> {
     this.clearPhaseTimer();
     this.clearAllForfeitTimers();
+    this.lastGarbageSigs.clear();
     activeRooms.delete(this);
     await this.presence.srem(ROOM_CODES_CHANNEL, this.roomId);
   }
@@ -905,6 +919,11 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       this.engines.delete(oldSessionId);
       this.engines.set(newSessionId, engine);
     }
+    if (this.lastGarbageSigs.has(oldSessionId)) {
+      const sig = this.lastGarbageSigs.get(oldSessionId)!;
+      this.lastGarbageSigs.delete(oldSessionId);
+      this.lastGarbageSigs.set(newSessionId, sig);
+    }
     if (this.matchVideos.has(oldSessionId)) {
       const clip = this.matchVideos.get(oldSessionId) ?? null;
       this.matchVideos.delete(oldSessionId);
@@ -1015,6 +1034,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     for (const sid of toRemove) {
       this.state.players.delete(sid);
       this.engines.delete(sid);
+      this.lastGarbageSigs.delete(sid);
     }
 
     const now = Date.now();
@@ -1064,6 +1084,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     for (const sid of toRemove) {
       this.state.players.delete(sid);
       this.engines.delete(sid);
+      this.lastGarbageSigs.delete(sid);
     }
 
     this.state.activeFlow = this.state.flowMode === "chaos" ? "down" : this.state.flowMode;
@@ -1185,6 +1206,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     const seed = this.state.matchSeed;
 
     this.engines.clear();
+    this.lastGarbageSigs.clear();
     const orderedPlayers: PlayerState[] = [];
     this.state.players.forEach((p) => orderedPlayers.push(p));
     orderedPlayers.sort((a, b) => a.seatIndex - b.seatIndex);
@@ -1473,7 +1495,13 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   }
 
   private syncPendingGarbage(player: PlayerState, engine: BoardEngine): void {
-    player.pendingGarbageCount = engine.getTotalPendingGarbage();
+    const nextCount = engine.getTotalPendingGarbage();
+    const sig = engine.pendingGarbage.map((e) => `${e.id}:${e.rows}:${e.readyAt}`).join("|");
+    if (player.pendingGarbageCount === nextCount && this.lastGarbageSigs.get(player.sessionId) === sig) {
+      return;
+    }
+    this.lastGarbageSigs.set(player.sessionId, sig);
+    player.pendingGarbageCount = nextCount;
     player.pendingGarbage.clear();
     for (const entry of engine.pendingGarbage) {
       const gp = new GarbagePreviewState();
@@ -1775,6 +1803,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     this.clearPhaseTimer();
     this.clearAllForfeitTimers();
     this.engines.clear();
+    this.lastGarbageSigs.clear();
     this.matchVideos.clear();
 
     const toRemove: string[] = [];

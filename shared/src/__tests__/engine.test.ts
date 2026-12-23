@@ -215,4 +215,43 @@ describe("BoardEngine", () => {
     expect(good.ok).toBe(true);
     expect(good.result?.alive).toBe(true);
   });
+
+  it("ramps gravity smoothly and gradually across difficulties without abrupt step jumps", () => {
+    const easy = new BoardEngine("standard", "easy", 1);
+    const normal = new BoardEngine("standard", "normal", 1);
+    const hard = new BoardEngine("standard", "hard", 1);
+
+    expect(easy.getGravityIntervalMs()).toBe(1150);
+    expect(normal.getGravityIntervalMs()).toBe(900);
+    expect(hard.getGravityIntervalMs()).toBe(600);
+
+    // Continuous gradual progression between speed-up intervals
+    normal.elapsedMatchMs = 15_000;
+    const at15s = normal.getGravityIntervalMs();
+    normal.elapsedMatchMs = 30_000;
+    const at30s = normal.getGravityIntervalMs();
+    normal.elapsedMatchMs = 45_000;
+    const at45s = normal.getGravityIntervalMs();
+    expect(at15s).toBeLessThan(900);
+    expect(at30s).toBeLessThan(at15s);
+    expect(at45s).toBeLessThan(at30s);
+    expect(at45s).toBeCloseTo(900 * 0.86, 1);
+
+    // Never falls below minimum gravity floor
+    normal.elapsedMatchMs = 60 * 60 * 1000;
+    expect(normal.getGravityIntervalMs()).toBe(100);
+    easy.elapsedMatchMs = 60 * 60 * 1000;
+    expect(easy.getGravityIntervalMs()).toBe(140);
+    hard.elapsedMatchMs = 60 * 60 * 1000;
+    expect(hard.getGravityIntervalMs()).toBe(70);
+
+    // Controlled soft drop: shouldn't drop a piece more than 1 row in 50ms
+    const sd = new BoardEngine("standard", "normal", 2);
+    sd.spawnPieceOfType("T");
+    const startY = sd.active!.y;
+    sd.tick(50, 1000, true, true);
+    expect(sd.active!.y).toBe(startY);
+    sd.tick(40, 1040, true, true);
+    expect(sd.active!.y).toBe(startY + 1);
+  });
 });

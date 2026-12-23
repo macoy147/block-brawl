@@ -96,6 +96,9 @@ export class NetworkClient {
   private serverCloseReason = "";
   private lastJoinParams: LastJoinParams | null = null;
   private keepaliveTimer: number | null = null;
+  private pingCheckTimer: number | null = null;
+  private lastRxAt = 0;
+  private missedPongs = 0;
   private recovering = false;
   private readonly boundWakePing: () => void;
   public serverClockOffsetMs = 0;
@@ -110,25 +113,59 @@ export class NetworkClient {
 
     this.boundWakePing = () => {
       if (typeof document !== "undefined" && document.hidden) return;
-      try {
-        this.room?.ping(() => {});
-      } catch {
-        // ignore closed sockets
+      if (!this.room || this.recovering) return;
+      if (Date.now() - this.lastRxAt > 4_000) {
+        this.sendPingCheck();
       }
     };
     window.addEventListener("online", this.boundWakePing);
     document.addEventListener("visibilitychange", this.boundWakePing);
   }
 
+  private sendPingCheck(): void {
+    const room = this.room;
+    if (!room || this.recovering) return;
+    if (this.pingCheckTimer !== null) {
+      window.clearTimeout(this.pingCheckTimer);
+      this.pingCheckTimer = null;
+    }
+    const pingSentAt = Date.now();
+    try {
+      room.ping(() => {
+        this.lastRxAt = Date.now();
+        this.missedPongs = 0;
+        if (this.pingCheckTimer !== null) {
+          window.clearTimeout(this.pingCheckTimer);
+          this.pingCheckTimer = null;
+        }
+      });
+    } catch {
+      return;
+    }
+    this.pingCheckTimer = window.setTimeout(() => {
+      this.pingCheckTimer = null;
+      if (!this.room || this.room !== room || this.recovering || this.intentionalLeave) return;
+      if (this.lastRxAt >= pingSentAt) {
+        this.missedPongs = 0;
+        return;
+      }
+      this.missedPongs += 1;
+      if (this.missedPongs >= 2) {
+        // Zombie half-open WebSocket detected: force non-consented drop to trigger auto-reconnect + board_sync
+        this.missedPongs = 0;
+        void room.leave(false).catch(() => {});
+      }
+    }, 5_000);
+  }
+
   private startKeepalive(): void {
     this.stopKeepalive();
+    this.lastRxAt = Date.now();
+    this.missedPongs = 0;
     this.keepaliveTimer = window.setInterval(() => {
-      try {
-        this.room?.ping(() => {});
-      } catch {
-        // ignore closed sockets
-      }
-    }, 15_000);
+      if (!this.room || this.recovering) return;
+      this.sendPingCheck();
+    }, 8_000);
   }
 
   private stopKeepalive(): void {
@@ -136,6 +173,11 @@ export class NetworkClient {
       window.clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;
     }
+    if (this.pingCheckTimer !== null) {
+      window.clearTimeout(this.pingCheckTimer);
+      this.pingCheckTimer = null;
+    }
+    this.missedPongs = 0;
   }
 
   get currentRoom(): Room | null {
@@ -246,49 +288,71 @@ export class NetworkClient {
     this.startKeepalive();
 
     room.onStateChange((state) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onStateChange(state as RoomStateView);
     });
 
     room.onMessage("welcome", (msg: WelcomeMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
       events.onWelcome(msg);
     });
 
     room.onMessage("match_start", (msg: MatchStartMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onMatchStart(msg);
     });
 
     room.onMessage("board_sync", (msg: BoardSyncMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
       events.onBoardSync(msg);
     });
 
     room.onMessage("lock_ack", (msg: LockAckMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onLockAck(msg);
     });
 
     room.onMessage("garbage_incoming", (msg: GarbageIncomingMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
       events.onGarbageIncoming(msg);
     });
 
     room.onMessage("attack_banner", (msg: AttackBannerMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onAttackBanner(msg);
     });
 
     room.onMessage("soundboard_play", (msg: SoundboardPlayMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onSoundboardPlay(msg);
     });
 
     room.onMessage("player_eliminated", (msg: PlayerEliminatedMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onPlayerEliminated(msg);
     });
 
     room.onMessage("match_showcase", (msg: MatchShowcaseMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onMatchShowcase(msg);
     });
 
     room.onMessage("voice_signal", (msg: VoiceSignalRelayMessage) => {
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
       events.onVoiceSignal(msg);
     });
 

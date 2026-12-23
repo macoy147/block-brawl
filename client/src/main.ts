@@ -934,17 +934,20 @@ function renderVoiceUi(snap: VoiceUiSnapshot, force = false): void {
       ? "Push-to-Talk: hold V key or Talk button to speak."
       : "Open Mic: click Mic to mute or unmute.";
 
+  const isPtt = snap.mode === "ptt";
+  const showOpenMic = !isSolo && !isPtt;
+  const showPtt = !isSolo && isPtt;
+
   const applyMicBtnState = (btn: HTMLButtonElement, kind: "lobby" | "mini") => {
+    btn.classList.toggle("hidden", !showOpenMic);
     btn.classList.toggle("is-live", snap.joined && !snap.muted);
     btn.classList.toggle("is-speaking", snap.joined && snap.speaking);
     btn.classList.toggle("is-muted", snap.joined && snap.muted);
     if (kind === "lobby") {
       if (!snap.joined) setBtnLabel(btn, "Join Voice");
-      else if (snap.mode === "ptt") setBtnLabel(btn, snap.pttActive ? "Talking..." : "PTT Ready");
       else setBtnLabel(btn, snap.muted ? "Muted" : snap.speaking ? "Speaking" : "Mic On");
     } else {
       if (!snap.joined) setBtnLabel(btn, "MIC");
-      else if (snap.mode === "ptt") setBtnLabel(btn, snap.pttActive ? "LIVE" : "PTT");
       else setBtnLabel(btn, snap.muted ? "MUTE" : "ON");
     }
   };
@@ -956,15 +959,15 @@ function renderVoiceUi(snap: VoiceUiSnapshot, force = false): void {
 
   btnLobbyMicLeave.classList.toggle("hidden", !snap.joined);
 
-  const showPtt = snap.mode === "ptt" && !isSolo;
   for (const pttBtn of [btnLobbyPtt, btnVotingPtt, btnMatchPtt, btnResultsPtt]) {
     pttBtn.classList.toggle("hidden", !showPtt);
+    pttBtn.classList.toggle("is-armed", snap.joined && !snap.pttActive);
     pttBtn.classList.toggle("is-talking", snap.pttActive);
   }
   setBtnLabel(btnLobbyPtt, snap.pttActive ? "Talking..." : "Hold to Talk");
-  setBtnLabel(btnVotingPtt, snap.pttActive ? "LIVE" : "Talk");
-  setBtnLabel(btnMatchPtt, snap.pttActive ? "LIVE" : "TALK");
-  setBtnLabel(btnResultsPtt, snap.pttActive ? "LIVE" : "Talk");
+  setBtnLabel(btnVotingPtt, snap.pttActive ? "LIVE" : "Hold Talk");
+  setBtnLabel(btnMatchPtt, snap.pttActive ? "LIVE" : "PTT");
+  setBtnLabel(btnResultsPtt, snap.pttActive ? "LIVE" : "Hold Talk");
 
   tbtnMic.classList.toggle("is-live", snap.joined && !snap.muted);
   tbtnMic.classList.toggle("is-talking", snap.joined && (snap.pttActive || snap.speaking));
@@ -1732,6 +1735,7 @@ function attachNetworkHandlers() {
     },
     onReconnect: () => {
       overlayReconnect.classList.add("hidden");
+      voice.resetPeerSyncCache();
       if (currentState) {
         voice.syncRoomPeers(currentState, net.sessionId);
       }

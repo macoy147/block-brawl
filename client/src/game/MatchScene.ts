@@ -93,7 +93,7 @@ export interface MatchSceneCallbacks {
 
 const DAS_MS = 133;
 const ARR_MS = 33;
-const POSE_INTERVAL_MS = 66;
+const POSE_INTERVAL_MS = 80;
 
 interface RowClearEffect {
   rows: number[];
@@ -142,7 +142,12 @@ export class MatchScene extends Phaser.Scene {
   private usedHoldThisDrop = false;
   private lastCountdownShown = -1;
   private lastPoseSentAt = 0;
+  private lastPoseSig = "";
   private lastAliveReported = true;
+  private textCache = new WeakMap<
+    Phaser.GameObjects.Text,
+    { text?: string; fontSize?: string; color?: string; bg?: string }
+  >();
 
   // Input state (canonical lateral axis: -1 or +1)
   private heldNegLateral = false;
@@ -313,29 +318,58 @@ export class MatchScene extends Phaser.Scene {
     });
   }
 
+  private syncText(
+    obj: Phaser.GameObjects.Text,
+    opts: { text?: string; fontSize?: string; color?: string; bg?: string },
+  ): Phaser.GameObjects.Text {
+    let cached = this.textCache.get(obj);
+    if (!cached) {
+      cached = {};
+      this.textCache.set(obj, cached);
+    }
+    if (opts.text !== undefined && cached.text !== opts.text) {
+      cached.text = opts.text;
+      obj.setText(opts.text);
+    }
+    if (opts.fontSize !== undefined && cached.fontSize !== opts.fontSize) {
+      cached.fontSize = opts.fontSize;
+      obj.setFontSize(opts.fontSize);
+    }
+    if (opts.color !== undefined && cached.color !== opts.color) {
+      cached.color = opts.color;
+      obj.setColor(opts.color);
+    }
+    if (opts.bg !== undefined && cached.bg !== opts.bg) {
+      cached.bg = opts.bg;
+      obj.setBackgroundColor(opts.bg);
+    }
+    return obj;
+  }
+
   public setTheme(themeId: ThemeId): void {
     this.theme = getTheme(themeId);
     const tc = this.theme.canvas;
     if (this.cameras?.main) {
       this.cameras.main.setBackgroundColor(tc.bg);
     }
+    this.textCache = new WeakMap();
     if (!this.holdLabel) return;
-    this.holdLabel.setColor(tc.textMuted);
-    this.nextLabel.setColor(tc.textMuted);
-    this.myHeaderLabel.setColor(tc.textPrimary);
-    this.flowBadgeText.setColor(tc.accentText);
-    this.statsText.setColor(tc.textStats);
-    this.clearCallout.setColor(tc.textPrimary);
-    this.flowBannerText.setColor(tc.goldText).setBackgroundColor(tc.bannerBg);
-    this.countdownText.setColor(tc.textPrimary);
-    this.myEmoteText.setColor(tc.emoteText).setBackgroundColor(tc.emoteBg);
-    this.myElimSubText.setColor(tc.elimSubText).setBackgroundColor(tc.elimSubBg);
+    this.syncText(this.holdLabel, { color: tc.textMuted });
+    this.syncText(this.nextLabel, { color: tc.textMuted });
+    this.syncText(this.myHeaderLabel, { color: tc.textPrimary });
+    this.syncText(this.flowBadgeText, { color: tc.accentText });
+    this.syncText(this.statsText, { color: tc.textStats });
+    this.syncText(this.clearCallout, { color: tc.textPrimary });
+    this.syncText(this.flowBannerText, { color: tc.goldText, bg: tc.bannerBg });
+    this.syncText(this.countdownText, { color: tc.textPrimary });
+    this.syncText(this.myEmoteText, { color: tc.emoteText, bg: tc.emoteBg });
+    this.syncText(this.myElimSubText, { color: tc.elimSubText, bg: tc.elimSubBg });
     for (let i = 0; i < 7; i++) {
-      this.oppEmoteTexts[i].setColor(tc.emoteText).setBackgroundColor(tc.emoteBg);
-      this.oppOverlayTexts[i].setColor(tc.textMuted);
+      this.syncText(this.oppEmoteTexts[i], { color: tc.emoteText, bg: tc.emoteBg });
+      this.syncText(this.oppOverlayTexts[i], { color: tc.textMuted });
     }
     for (const t of this.garbageTagTexts) {
-      t.setColor(tc.garbageTagText).setBackgroundColor(tc.garbageTagBg);
+      this.syncText(t, { color: tc.garbageTagText, bg: tc.garbageTagBg });
     }
   }
 
@@ -348,6 +382,8 @@ export class MatchScene extends Phaser.Scene {
     this.localEngine = null;
     this.rowClearEffects = [];
     this.lastCountdownShown = -1;
+    this.lastPoseSentAt = 0;
+    this.lastPoseSig = "";
     this.usedHoldThisDrop = false;
     this.clearCalloutUntil = 0;
     this.lastAliveReported = true;
@@ -417,6 +453,7 @@ export class MatchScene extends Phaser.Scene {
       if (this.countdownKind !== "flow") {
         this.localEngine = new BoardEngine(this.mapId, this.difficultyId, state.matchSeed || 1);
         this.usedHoldThisDrop = false;
+        this.lastPoseSig = "";
         this.rowClearEffects = [];
         this.lastAliveReported = true;
         this.callbacks.onLocalStatusChange(true);
@@ -455,6 +492,7 @@ export class MatchScene extends Phaser.Scene {
     this.localEngine = engine;
     if (reason === "start" || reason === "reconnect" || reason === "resync" || reason === "flow-shift") {
       this.usedHoldThisDrop = false;
+      this.lastPoseSig = "";
     }
     if (engine.alive !== this.lastAliveReported) {
       this.lastAliveReported = engine.alive;
@@ -668,6 +706,7 @@ export class MatchScene extends Phaser.Scene {
 
     const res = engine.hardDrop(this.callbacks.getServerNow(), this.isSolo);
     this.usedHoldThisDrop = false;
+    this.lastPoseSig = "";
     this.callbacks.onPlaySfx("sfx-drop");
 
     this.callbacks.onPieceLock({
@@ -829,6 +868,7 @@ export class MatchScene extends Phaser.Scene {
       if (step.locked) {
         const usedHold = this.usedHoldThisDrop;
         this.usedHoldThisDrop = false;
+        this.lastPoseSig = "";
         this.callbacks.onPieceLock({
           pieceIndex: preIndex,
           usedHold,
@@ -842,14 +882,20 @@ export class MatchScene extends Phaser.Scene {
           softDropCells: preSoft,
         });
         this.handleLockFeedback(step.locked);
-      } else if (this.localEngine.active && performance.now() - this.lastPoseSentAt >= POSE_INTERVAL_MS) {
-        this.lastPoseSentAt = performance.now();
-        this.callbacks.onPiecePose({
-          type: this.localEngine.active.type,
-          x: this.localEngine.active.x,
-          y: this.localEngine.active.y,
-          rot: this.localEngine.active.rot,
-        });
+      } else if (this.localEngine.active) {
+        const a = this.localEngine.active;
+        const poseSig = `${a.type}|${a.x}|${a.y}|${a.rot}`;
+        const nowPerf = performance.now();
+        if (poseSig !== this.lastPoseSig && nowPerf - this.lastPoseSentAt >= POSE_INTERVAL_MS) {
+          this.lastPoseSig = poseSig;
+          this.lastPoseSentAt = nowPerf;
+          this.callbacks.onPiecePose({
+            type: a.type,
+            x: a.x,
+            y: a.y,
+            rot: a.rot,
+          });
+        }
       }
     }
 
@@ -942,22 +988,25 @@ export class MatchScene extends Phaser.Scene {
         const countFontSize = b.h < 130 ? "30px" : layout.isCompact ? "40px" : "56px";
         g.fillStyle(tc.overlayDimColor, tc.overlayDimAlpha);
         g.fillRect(b.x, b.y, b.w, b.h);
-        this.flowBannerText
-          .setText(bannerText)
-          .setFontSize(b.w < 210 || layout.isCompact ? "11px" : "15px")
+        this.syncText(this.flowBannerText, {
+          text: bannerText,
+          fontSize: b.w < 210 || layout.isCompact ? "11px" : "15px",
+        })
           .setPosition(centerX, centerY - bannerOffsetY)
           .setVisible(true);
-        this.countdownText
-          .setColor("#ffffff")
-          .setFontSize(countFontSize)
-          .setText(String(sec))
+        this.syncText(this.countdownText, {
+          color: "#ffffff",
+          fontSize: countFontSize,
+          text: String(sec),
+        })
           .setPosition(centerX, centerY + countOffsetY)
           .setVisible(true);
       } else {
-        this.countdownText
-          .setColor(tc.textPrimary)
-          .setFontSize("56px")
-          .setText(String(sec))
+        this.syncText(this.countdownText, {
+          color: tc.textPrimary,
+          fontSize: "56px",
+          text: String(sec),
+        })
           .setPosition(centerX, centerY)
           .setVisible(true);
       }
@@ -965,8 +1014,7 @@ export class MatchScene extends Phaser.Scene {
 
     // --- CLEAR CALLOUT (small, above board — never covers board) ---
     if (performance.now() < this.clearCalloutUntil && this.clearCallout.text) {
-      this.clearCallout
-        .setColor(tc.textPrimary)
+      this.syncText(this.clearCallout, { color: tc.textPrimary })
         .setPosition(layout.myBoard.x + layout.myBoard.w / 2, layout.myBoard.y - 11)
         .setVisible(true);
     }
@@ -1009,10 +1057,11 @@ export class MatchScene extends Phaser.Scene {
 
       const maxNameLen = slot.header.w < 70 ? 5 : slot.header.w < 130 ? 8 : 13;
       const shortName = opp.name.length > maxNameLen ? `${opp.name.slice(0, maxNameLen - 1)}…` : opp.name;
-      this.oppNameTexts[i]
-        .setFontSize(layout.isCompact ? "9px" : "11px")
-        .setText(shortName)
-        .setColor(opp.alive ? tc.textPrimary : tc.textDim)
+      this.syncText(this.oppNameTexts[i], {
+        fontSize: layout.isCompact ? "9px" : "11px",
+        text: shortName,
+        color: opp.alive ? tc.textPrimary : tc.textDim,
+      })
         .setPosition(slot.header.x + swatchSize + 3, slot.header.y)
         .setVisible(true);
 
@@ -1030,15 +1079,17 @@ export class MatchScene extends Phaser.Scene {
 
       if (!layout.isCompact || slot.header.w >= 82) {
         if (isMyTarget) {
-          this.oppTagTexts[i]
-            .setText(layout.isCompact ? "TGT" : "TARGET")
-            .setColor(tc.dangerText)
+          this.syncText(this.oppTagTexts[i], {
+            text: layout.isCompact ? "TGT" : "TARGET",
+            color: tc.dangerText,
+          })
             .setPosition(slot.header.x + slot.header.w, slot.header.y + 1)
             .setVisible(true);
         } else if (isTargetingMe) {
-          this.oppTagTexts[i]
-            .setText("YOU")
-            .setColor(tc.goldText)
+          this.syncText(this.oppTagTexts[i], {
+            text: "YOU",
+            color: tc.goldText,
+          })
             .setPosition(slot.header.x + slot.header.w, slot.header.y + 1)
             .setVisible(true);
         }
@@ -1120,39 +1171,44 @@ export class MatchScene extends Phaser.Scene {
         if (opp.activeEmote && serverNow < opp.emoteExpiresAt) {
           if (opp.activeEmote === "😭") {
             const crySize = b.w < 70 ? 18 : b.w < 130 ? 24 : 32;
-            this.oppEmoteTexts[i]
-              .setText("😭")
-              .setBackgroundColor("rgba(0,0,0,0)")
-              .setFontSize(`${crySize}px`)
+            this.syncText(this.oppEmoteTexts[i], {
+              text: "😭",
+              bg: "rgba(0,0,0,0)",
+              fontSize: `${crySize}px`,
+            })
               .setPosition(cx, b.h >= 80 ? cy - 12 : cy)
               .setVisible(true);
             if (b.h >= 80) {
-              this.oppOverlayTexts[i]
-                .setColor("#ffffff")
-                .setText(placeText)
+              this.syncText(this.oppOverlayTexts[i], {
+                color: "#ffffff",
+                text: placeText,
+              })
                 .setPosition(cx, cy + Math.round(crySize * 0.65))
                 .setVisible(true);
             }
           } else {
-            this.oppEmoteTexts[i]
-              .setText(opp.activeEmote)
-              .setBackgroundColor(tc.emoteBg)
-              .setColor(tc.emoteText)
-              .setFontSize("12px")
+            this.syncText(this.oppEmoteTexts[i], {
+              text: opp.activeEmote,
+              bg: tc.emoteBg,
+              color: tc.emoteText,
+              fontSize: "12px",
+            })
               .setPosition(cx, cy)
               .setVisible(true);
           }
         } else {
-          this.oppOverlayTexts[i]
-            .setColor("#ffffff")
-            .setText(placeText)
+          this.syncText(this.oppOverlayTexts[i], {
+            color: "#ffffff",
+            text: placeText,
+          })
             .setPosition(cx, cy)
             .setVisible(true);
         }
       } else if (!opp.connected) {
-        this.oppOverlayTexts[i]
-          .setColor(tc.textMuted)
-          .setText("DC")
+        this.syncText(this.oppOverlayTexts[i], {
+          color: tc.textMuted,
+          text: "DC",
+        })
           .setPosition(b.x + b.w / 2, b.y + 12)
           .setVisible(true);
       }
@@ -1507,10 +1563,11 @@ export class MatchScene extends Phaser.Scene {
         : 16;
       const displayName =
         me.name.length > maxOwnName ? `${me.name.slice(0, maxOwnName - 1)}…` : me.name;
-      this.myHeaderLabel
-        .setColor(tc.textPrimary)
-        .setFontSize(layout.isCompact ? "10px" : "12px")
-        .setText(displayName)
+      this.syncText(this.myHeaderLabel, {
+        color: tc.textPrimary,
+        fontSize: layout.isCompact ? "10px" : "12px",
+        text: displayName,
+      })
         .setPosition(b.x + (layout.isCompact ? 12 : 15), b.y - (layout.isCompact ? 15 : 19))
         .setVisible(!calloutShowing);
       if (!this.isSolo && !calloutShowing && me.voiceJoined) {
@@ -1526,10 +1583,11 @@ export class MatchScene extends Phaser.Scene {
     if (showFlowBadge) {
       const info = FLOW_DIRECTION_INFO[flow];
       const prefix = this.flowMode === "chaos" ? "✦ " : "";
-      this.flowBadgeText
-        .setFontSize(layout.isCompact ? "9px" : "10px")
-        .setColor(this.flowMode === "chaos" ? tc.goldText : tc.accentText)
-        .setText(`${prefix}${info.shortLabel.toUpperCase()}`)
+      this.syncText(this.flowBadgeText, {
+        fontSize: layout.isCompact ? "9px" : "10px",
+        color: this.flowMode === "chaos" ? tc.goldText : tc.accentText,
+        text: `${prefix}${info.shortLabel.toUpperCase()}`,
+      })
         .setPosition(b.x + b.w, b.y - (layout.isCompact ? 13 : 16))
         .setVisible(true);
     }
@@ -1547,9 +1605,10 @@ export class MatchScene extends Phaser.Scene {
 
     // HOLD box
     drawSideBox(layout.myHold);
-    this.holdLabel
-      .setColor(tc.textMuted)
-      .setFontSize(layout.isCompact ? "9px" : "10px")
+    this.syncText(this.holdLabel, {
+      color: tc.textMuted,
+      fontSize: layout.isCompact ? "9px" : "10px",
+    })
       .setPosition(layout.myHold.x + (layout.isCompact ? 5 : 8), layout.myHold.y + (layout.isCompact ? 4 : 6))
       .setVisible(true);
     if (engine?.hold) {
@@ -1582,10 +1641,11 @@ export class MatchScene extends Phaser.Scene {
           ];
       if (engine.b2bActive) lines.push("B2B");
       if (engine.comboCount >= 2) lines.push(layout.isCompact ? `${engine.comboCount}x` : `COMBO  ${engine.comboCount}`);
-      this.statsText
-        .setColor(tc.textStats)
-        .setFontSize(layout.isCompact ? "10px" : "11px")
-        .setText(lines.join("\n"))
+      this.syncText(this.statsText, {
+        color: tc.textStats,
+        fontSize: layout.isCompact ? "10px" : "11px",
+        text: lines.join("\n"),
+      })
         .setPosition(
           layout.myStats.x + (layout.isHorizontal ? 7 : 3),
           layout.myStats.y + (layout.isHorizontal ? 8 : 0),
@@ -1595,9 +1655,10 @@ export class MatchScene extends Phaser.Scene {
 
     // NEXT box (vertical stack on vertical flows, horizontal strip on sideways flows)
     drawSideBox(layout.myNext);
-    this.nextLabel
-      .setColor(tc.textMuted)
-      .setFontSize(layout.isCompact ? "9px" : "10px")
+    this.syncText(this.nextLabel, {
+      color: tc.textMuted,
+      fontSize: layout.isCompact ? "9px" : "10px",
+    })
       .setPosition(layout.myNext.x + (layout.isCompact ? 5 : 8), layout.myNext.y + (layout.isCompact ? 4 : 6))
       .setVisible(true);
     if (engine) {
@@ -1714,8 +1775,7 @@ export class MatchScene extends Phaser.Scene {
         const p2 = logicalToVisualCell(mapCols - 1, midVisR, mapCols, mapRows, flow);
         const midX = b.x + ((p1.vc + p2.vc) / 2 + 0.5) * cs;
         const midY = b.y + ((p1.vr + p2.vr) / 2 + 0.5) * cs;
-        this.garbageTagTexts[tagIdx]
-          .setText(sender)
+        this.syncText(this.garbageTagTexts[tagIdx], { text: sender })
           .setRotation(layout.isHorizontal ? -Math.PI / 2 : 0)
           .setPosition(midX, midY)
           .setAlpha(engine.alive ? 0.92 : 0.45)
@@ -1800,11 +1860,12 @@ export class MatchScene extends Phaser.Scene {
         const cy = b.y + b.h / 2;
         const activeEmote = me?.activeEmote && serverNow < me.emoteExpiresAt ? me.activeEmote : "";
         if (activeEmote && activeEmote !== "😭") {
-          this.myEmoteText
-            .setText(activeEmote)
-            .setBackgroundColor(tc.emoteBg)
-            .setColor(tc.emoteText)
-            .setFontSize(layout.isCompact ? "15px" : "18px")
+          this.syncText(this.myEmoteText, {
+            text: activeEmote,
+            bg: tc.emoteBg,
+            color: tc.emoteText,
+            fontSize: layout.isCompact ? "15px" : "18px",
+          })
             .setPosition(cx, cy)
             .setVisible(true);
         } else if (!this.isSolo && me && me.placement > 0) {
@@ -1814,24 +1875,27 @@ export class MatchScene extends Phaser.Scene {
             activeEmote === "😭"
               ? `😭 ${formatOrdinal(me.placement).toUpperCase()} PLACE`
               : `${formatOrdinal(me.placement).toUpperCase()} PLACE`;
-          this.myEmoteText
-            .setText(placeLabel)
-            .setBackgroundColor(placeBg)
-            .setColor(tc.placeText)
-            .setFontSize(layout.isCompact ? "14px" : "17px")
+          this.syncText(this.myEmoteText, {
+            text: placeLabel,
+            bg: placeBg,
+            color: tc.placeText,
+            fontSize: layout.isCompact ? "14px" : "17px",
+          })
             .setPosition(cx, cy - 14)
             .setVisible(true);
-          this.myElimSubText
-            .setText(`SCORE ${engine.score.toLocaleString()}`)
-            .setFontSize(layout.isCompact ? "11px" : "12px")
+          this.syncText(this.myElimSubText, {
+            text: `SCORE ${engine.score.toLocaleString()}`,
+            fontSize: layout.isCompact ? "11px" : "12px",
+          })
             .setPosition(cx, cy + 16)
             .setVisible(true);
         } else {
-          this.myEmoteText
-            .setText(activeEmote === "😭" ? "😭 ELIMINATED" : "ELIMINATED")
-            .setBackgroundColor(tc.emoteBg)
-            .setColor(tc.emoteText)
-            .setFontSize(layout.isCompact ? "15px" : "18px")
+          this.syncText(this.myEmoteText, {
+            text: activeEmote === "😭" ? "😭 ELIMINATED" : "ELIMINATED",
+            bg: tc.emoteBg,
+            color: tc.emoteText,
+            fontSize: layout.isCompact ? "15px" : "18px",
+          })
             .setPosition(cx, cy)
             .setVisible(true);
         }

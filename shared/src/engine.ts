@@ -149,8 +149,8 @@ export class BoardEngine {
 
   getGravityIntervalMs(): number {
     const diff = DIFFICULTIES[this.difficultyId];
-    const level = Math.floor(this.elapsedMatchMs / (diff.speedUpIntervalSec * 1000));
-    const interval = diff.baseGravityMs * Math.pow(diff.speedDecayFactor, level);
+    const steps = Math.max(0, this.elapsedMatchMs) / (diff.speedUpIntervalSec * 1000);
+    const interval = diff.baseGravityMs * Math.pow(diff.speedDecayFactor, steps);
     return Math.max(diff.minGravityMs, interval);
   }
 
@@ -276,7 +276,7 @@ export class BoardEngine {
     this.elapsedMatchMs += dtMs;
 
     const baseInterval = this.getGravityIntervalMs();
-    const interval = softDropHeld ? Math.min(baseInterval / 16, 40) : baseInterval;
+    const interval = softDropHeld ? Math.max(55, Math.min(baseInterval / 6, 85)) : baseInterval;
     let movedDown = false;
 
     if (!this.isGrounded()) {

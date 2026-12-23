@@ -3570,6 +3570,12 @@ body[data-theme="pocket-mono"] .brand-badge {
   touch-action: none;
 }
 
+.ptt-btn.is-armed {
+  border-color: rgba(34, 197, 94, 0.55);
+  color: var(--ok-text);
+  background: rgba(34, 197, 94, 0.1);
+}
+
 .voice-mini-wrap {
   display: inline-flex;
   align-items: center;
@@ -3780,10 +3786,10 @@ body[data-theme="pocket-mono"] .brand-badge {
     width: 100%;
     justify-content: space-between;
   }
+}
 
-  .match-topbar .voice-mini-wrap .ptt-btn {
-    display: none;
-  }
+body.touch-ui .match-topbar .voice-mini-wrap .ptt-btn {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

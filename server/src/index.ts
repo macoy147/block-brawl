@@ -39,8 +39,8 @@ const hasMediaDir = fs.existsSync(mediaDir);
 
 const server = new Server({
   transport: new WebSocketTransport({
-    pingInterval: 10_000,
-    pingMaxRetries: 6,
+    pingInterval: 8_000,
+    pingMaxRetries: 3,
     maxPayload: 64 * 1024,
   }),
   gracefullyShutdown: false,

@@ -317,11 +317,16 @@ export class VoiceManager {
     }
 
     if (this.lastRoomState && this.mySessionId) {
+      this.lastDesiredPeersSig = "";
       this.syncRoomPeers(this.lastRoomState, this.mySessionId);
     }
 
     this.sendCurrentState(true);
     this.emitUi();
+  }
+
+  resetPeerSyncCache(): void {
+    this.lastDesiredPeersSig = "";
   }
 
   async toggleMic(): Promise<void> {
