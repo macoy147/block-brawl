@@ -122,4 +122,61 @@ describe("Attack rules", () => {
     expect(overflow.netAttack).toBe(3);
     expect(overflow.remainingQueue).toHaveLength(0);
   });
+
+  it("amplifies line-clear attacks on Ultra maps (1.5x rounded up, Single sends 1)", () => {
+    const single = calculateAttack({
+      clearKind: "single",
+      linesCleared: 1,
+      wasB2B: false,
+      comboCount: 1,
+      isPerfectClear: false,
+      attackMultiplier: 1.5,
+      ultraSingleAttack: true,
+    });
+    expect(single.rawAttack).toBe(1);
+
+    const dbl = calculateAttack({
+      clearKind: "double",
+      linesCleared: 2,
+      wasB2B: false,
+      comboCount: 1,
+      isPerfectClear: false,
+      attackMultiplier: 1.5,
+      ultraSingleAttack: true,
+    });
+    expect(dbl.rawAttack).toBe(2);
+
+    const quad = calculateAttack({
+      clearKind: "quad",
+      linesCleared: 4,
+      wasB2B: false,
+      comboCount: 1,
+      isPerfectClear: false,
+      attackMultiplier: 1.5,
+      ultraSingleAttack: true,
+    });
+    expect(quad.rawAttack).toBe(6);
+
+    const b2bQuad = calculateAttack({
+      clearKind: "quad",
+      linesCleared: 4,
+      wasB2B: true,
+      comboCount: 1,
+      isPerfectClear: false,
+      attackMultiplier: 1.5,
+      ultraSingleAttack: true,
+    });
+    expect(b2bQuad.rawAttack).toBe(8);
+
+    const pcQuad = calculateAttack({
+      clearKind: "quad",
+      linesCleared: 4,
+      wasB2B: false,
+      comboCount: 1,
+      isPerfectClear: true,
+      attackMultiplier: 1.5,
+      ultraSingleAttack: true,
+    });
+    expect(pcQuad.rawAttack).toBe(21);
+  });
 });

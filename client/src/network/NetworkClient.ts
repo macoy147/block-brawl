@@ -8,6 +8,7 @@ import {
   type FlowDirection,
   type FlowPickMessage,
   type GarbageIncomingMessage,
+  type ItemSpawnMessage,
   type LockAckMessage,
   type MatchShowcaseMessage,
   type MatchStartMessage,
@@ -16,6 +17,8 @@ import {
   type PlayAgainMessage,
   type PlayAgainVote,
   type PlayerEliminatedMessage,
+  type PowerUpEventMessage,
+  type ReplacePowerUpMessage,
   type RoomStateView,
   type ServerClosingMessage,
   type SetTargetMessage,
@@ -23,6 +26,7 @@ import {
   type SoundboardClipId,
   type SoundboardMessage,
   type SoundboardPlayMessage,
+  type UsePowerUpMessage,
   type VoiceSignalMessage,
   type VoiceSignalRelayMessage,
   type VoiceStateMessage,
@@ -48,6 +52,8 @@ export interface NetworkEvents {
   onGarbageIncoming: (msg: GarbageIncomingMessage) => void;
   onAttackBanner: (msg: AttackBannerMessage) => void;
   onSoundboardPlay: (msg: SoundboardPlayMessage) => void;
+  onItemSpawn: (msg: ItemSpawnMessage) => void;
+  onPowerUpEvent: (msg: PowerUpEventMessage) => void;
   onPlayerEliminated: (msg: PlayerEliminatedMessage) => void;
   onMatchShowcase: (msg: MatchShowcaseMessage) => void;
   onVoiceSignal: (msg: VoiceSignalRelayMessage) => void;
@@ -346,6 +352,20 @@ export class NetworkClient {
       events.onSoundboardPlay(msg);
     });
 
+    room.onMessage("item_spawn", (msg: ItemSpawnMessage) => {
+      if (this.room !== room) return;
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
+      events.onItemSpawn(msg);
+    });
+
+    room.onMessage("powerup_event", (msg: PowerUpEventMessage) => {
+      if (this.room !== room) return;
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
+      events.onPowerUpEvent(msg);
+    });
+
     room.onMessage("player_eliminated", (msg: PlayerEliminatedMessage) => {
       if (this.room !== room) return;
       this.lastRxAt = Date.now();
@@ -553,6 +573,16 @@ export class NetworkClient {
   sendSetTarget(targetId: string): void {
     const msg: SetTargetMessage = { targetId };
     this.room?.send("set_target", msg);
+  }
+
+  sendUsePowerUp(targetId?: string): void {
+    const msg: UsePowerUpMessage = targetId ? { targetId } : {};
+    this.room?.send("use_powerup", msg);
+  }
+
+  sendReplacePowerUp(accept: boolean): void {
+    const msg: ReplacePowerUpMessage = { accept };
+    this.room?.send("replace_powerup", msg);
   }
 
   sendSoundboard(clipId: SoundboardClipId): void {

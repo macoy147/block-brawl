@@ -4,20 +4,27 @@ import { Client as SDKClient, type Room as SDKRoom } from "@colyseus/sdk";
 import {
   BoardEngine,
   GARBAGE_WARNING_MS,
+  HIDDEN_ROWS,
+  POWERUP_TO_CODE,
   ROOM_NAME,
+  SWAP_OFFER_ACCEPT_SCORE,
+  SWAP_OFFER_KEEP_SCORE,
   getPieceCells,
   type AttackBannerMessage,
   type BoardSyncMessage,
   type GarbageIncomingMessage,
+  type ItemSpawnMessage,
   type LockAckMessage,
   type MatchShowcaseMessage,
   type PieceLockMessage,
   type PlayerEliminatedMessage,
+  type PowerUpEventMessage,
+  type PowerUpId,
   type RotationState,
   type SoundboardPlayMessage,
   type VoiceSignalRelayMessage,
 } from "@block-brawl/shared";
-import { BrawlRoom } from "../rooms/BrawlRoom.js";
+import { BrawlRoom, activeRooms } from "../rooms/BrawlRoom.js";
 import { getMediaCatalog } from "../mediaCatalog.js";
 
 function waitFor(
@@ -1637,6 +1644,380 @@ describe("BrawlRoom integration", () => {
     );
     expect(reconnectedCount).toBe(1);
     expect(p2.roomId).toBe(p1.roomId);
+
+    await p1.leave(true);
+    await p2.leave(true);
+  });
+});
+
+describe("BrawlRoom power-ups integration", () => {
+  const createdRooms: SDKRoom[] = [];
+  let puServer: Server;
+  let puPort = 0;
+  let puUrl = "";
+
+  function trackPu(r: SDKRoom): SDKRoom {
+    createdRooms.push(r);
+    return r;
+  }
+
+  function getServerRoom(roomCode: string): BrawlRoom {
+    for (const room of activeRooms) {
+      if (room.roomId === roomCode) return room;
+    }
+    throw new Error(`Room ${roomCode} not found in activeRooms`);
+  }
+
+  function getServerEngine(roomCode: string, sessionId: string): BoardEngine {
+    const srv = getServerRoom(roomCode) as unknown as { engines: Map<string, BoardEngine> };
+    const eng = srv.engines.get(sessionId);
+    if (!eng) throw new Error(`Engine for ${sessionId} not found`);
+    return eng;
+  }
+
+  async function startTwoPlayerMatch(opts?: {
+    powerUpsVote?: "on" | "off";
+    omitPowerUpsVote?: boolean;
+    attackMode?: "everyone" | "target";
+    flowMode?: "down" | "chaos";
+    _timings?: Record<string, unknown>;
+    _forcedPowerUpPool?: PowerUpId[];
+  }) {
+    const sdk1 = new SDKClient(puUrl);
+    const sdk2 = new SDKClient(puUrl);
+    const p1 = trackPu(
+      await sdk1.create(ROOM_NAME, {
+        name: "Alpha",
+        _timings: {
+          votingMs: 1200,
+          countdownMs: 60,
+          allVotedDelayMs: 40,
+          playAgainMs: 1500,
+          itemSpawnIntervalMs: 60_000,
+          itemSpawnPieceInterval: 5,
+          pendingOfferMs: 350,
+          debuffImmunityMs: 600,
+          shieldClutchGraceMs: 250,
+          swapTelegraphMs: 220,
+          ...opts?._timings,
+        },
+        _forcedPowerUpPool: opts?._forcedPowerUpPool,
+      }),
+    );
+    const p2 = trackPu(await sdk2.joinById(p1.roomId, { name: "Beta" }));
+
+    const syncs = new Map<string, BoardSyncMessage>();
+    const puEvents: PowerUpEventMessage[] = [];
+    const spawns1: ItemSpawnMessage[] = [];
+    p1.onMessage("item_spawn", (m: ItemSpawnMessage) => spawns1.push(m));
+    p1.onMessage("powerup_event", (m: PowerUpEventMessage) => puEvents.push(m));
+    for (const r of [p1, p2]) {
+      r.onMessage("board_sync", (m: BoardSyncMessage) => syncs.set(r.sessionId, m));
+    }
+
+    p1.send("ready", { ready: true });
+    p2.send("ready", { ready: true });
+    await waitFor(() => p1.state.phase === "voting");
+
+    const voteBase = {
+      mapId: "standard",
+      difficultyId: "easy",
+      attackMode: opts?.attackMode ?? "everyone",
+      flowMode: opts?.flowMode ?? "down",
+      ...(opts?.omitPowerUpsVote ? {} : { powerUps: opts?.powerUpsVote ?? "on" }),
+    };
+    p1.send("vote", voteBase);
+    p2.send("vote", voteBase);
+    await waitFor(() => p1.state.phase === "playing" && syncs.size === 2, 4000);
+    return { p1, p2, syncs, puEvents, spawns1 };
+  }
+
+  function grantHeld(roomCode: string, sessionId: string, id: PowerUpId): void {
+    const srv = getServerRoom(roomCode);
+    const player = srv.state.players.get(sessionId)!;
+    player.heldPowerUp = id;
+  }
+
+  function setupLineClearWithItem(
+    roomCode: string,
+    sessionId: string,
+    itemId: PowerUpId,
+  ): { lock: PieceLockMessage; client: BoardEngine } {
+    const eng = getServerEngine(roomCode, sessionId);
+    const bottomY = 19 + HIDDEN_ROWS;
+    // Clear bottom row and fill everything except an O-piece footprint (Wait: O needs 2 rows)
+    for (let y = bottomY - 1; y <= bottomY; y++) {
+      for (let x = 0; x < eng.cols; x++) {
+        eng.setCell(x, y, x === 4 || x === 5 ? 0 : 2);
+        eng.setItemCell(x, y, 0);
+      }
+    }
+    eng.setItemCell(2, bottomY, POWERUP_TO_CODE[itemId]);
+    eng.spawnPieceOfType("O");
+    eng.active!.x = 4;
+    eng.active!.y = bottomY - 1;
+    const copy = new BoardEngine(eng.mapId, eng.difficultyId, eng.seed);
+    copy.loadSnapshot(eng.serializeSnapshot());
+    return {
+      client: copy,
+      lock: {
+        pieceIndex: eng.pieceIndex,
+        usedHold: false,
+        type: "O",
+        x: 4,
+        y: bottomY - 1,
+        rot: 0,
+        lastActionWasRotation: false,
+        lastKickIndex: -1,
+        hardDropDist: 0,
+        softDropCells: 0,
+        boardEpoch: eng.boardEpoch,
+      },
+    };
+  }
+
+  beforeAll(async () => {
+    puServer = new Server({
+      transport: new WebSocketTransport({ pingInterval: 10000, pingMaxRetries: 3, maxPayload: 64 * 1024 }),
+    });
+    puServer.define(ROOM_NAME, BrawlRoom);
+    await puServer.listen(0);
+    const addr = (puServer.transport as unknown as { server: { address: () => { port: number } } }).server.address();
+    puPort = addr.port;
+    puUrl = `ws://127.0.0.1:${puPort}`;
+  });
+
+  afterAll(async () => {
+    for (const r of createdRooms) {
+      try { await r.leave(true); } catch { /* ignore */ }
+    }
+    await puServer.gracefullyShutdown(false);
+  });
+
+  it("defaults Power-Ups to Off when omitted and keeps Solo Practice disabled", async () => {
+    const { p1, p2 } = await startTwoPlayerMatch({ omitPowerUpsVote: true });
+    expect(p1.state.powerUpsEnabled).toBe(false);
+    await p1.leave(true);
+    await p2.leave(true);
+
+    const sdkSolo = new SDKClient(puUrl);
+    const solo = trackPu(
+      await sdkSolo.create(ROOM_NAME, {
+        name: "SoloPU",
+        solo: true,
+        _timings: { votingMs: 1200, countdownMs: 60, allVotedDelayMs: 40 },
+      }),
+    );
+    await waitFor(() => solo.state.phase === "voting");
+    solo.send("vote", { mapId: "standard", difficultyId: "easy", flowMode: "down", powerUps: "on" });
+    solo.send("start_solo_now");
+    await waitFor(() => solo.state.phase === "playing", 3000);
+    expect(solo.state.powerUpsEnabled).toBe(false);
+    await solo.leave(true);
+  });
+
+  it("spawns items, collects via line clear, and handles 2nd-item Swap Offer (accept vs expire)", async () => {
+    const { p1, p2, puEvents, spawns1 } = await startTwoPlayerMatch({
+      powerUpsVote: "on",
+      _forcedPowerUpPool: ["shield"],
+      _timings: { itemSpawnPieceInterval: 1, pendingOfferMs: 250 },
+    });
+    expect(p1.state.powerUpsEnabled).toBe(true);
+
+    // First drop locks blocks onto board, triggering item_spawn on piece interval 1
+    const eng1 = getServerEngine(p1.roomId, p1.sessionId);
+    p1.send("piece_lock", buildLockForDrop(eng1));
+    await waitFor(() => spawns1.length >= 1, 2000);
+    expect(spawns1[0].powerUpId).toBe("shield");
+
+    // Clear row holding slowmo -> fills empty slot
+    const c1 = setupLineClearWithItem(p1.roomId, p1.sessionId, "slowmo");
+    p1.send("piece_lock", c1.lock);
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "slowmo", 2000);
+
+    // Clear row holding surge while holding slowmo -> opens Swap Offer
+    const scoreBeforeAccept = p1.state.players.get(p1.sessionId)!.score;
+    const c2 = setupLineClearWithItem(p1.roomId, p1.sessionId, "surge");
+    p1.send("piece_lock", c2.lock);
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.pendingPowerUp === "surge", 2000);
+    const scoreAfterClear = p1.state.players.get(p1.sessionId)!.score;
+    expect(scoreAfterClear).toBeGreaterThanOrEqual(scoreBeforeAccept);
+
+    // Accept offer via replace_powerup(true) -> replaces held item +100 score
+    p1.send("replace_powerup", { accept: true });
+    await waitFor(
+      () =>
+        p1.state.players.get(p1.sessionId)?.heldPowerUp === "surge" &&
+        p1.state.players.get(p1.sessionId)?.pendingPowerUp === "",
+      2000,
+    );
+    expect(p1.state.players.get(p1.sessionId)!.score).toBe(scoreAfterClear + SWAP_OFFER_ACCEPT_SCORE);
+
+    // Open another offer and let it expire -> keeps surge +200 score
+    const c3 = setupLineClearWithItem(p1.roomId, p1.sessionId, "fog");
+    p1.send("piece_lock", c3.lock);
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.pendingPowerUp === "fog", 2000);
+    const scoreBeforeExpire = p1.state.players.get(p1.sessionId)!.score;
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.pendingPowerUp === "", 1500);
+    expect(p1.state.players.get(p1.sessionId)!.heldPowerUp).toBe("surge");
+    expect(p1.state.players.get(p1.sessionId)!.score).toBe(scoreBeforeExpire + SWAP_OFFER_KEEP_SCORE);
+    expect(puEvents.some((e) => e.kind === "kept")).toBe(true);
+
+    await p1.leave(true);
+    await p2.leave(true);
+  });
+
+  it("handles slowmo/surge cancellation, mirror/fog/hold_lock, and anti-stunlock +2 overflow", async () => {
+    const { p1, p2, puEvents } = await startTwoPlayerMatch({ powerUpsVote: "on" });
+
+    // Slowmo on P2, then P1 fires Surge -> cancels Slow-Mo cleanly
+    grantHeld(p1.roomId, p2.sessionId, "slowmo");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.heldPowerUp === "slowmo");
+    p2.send("use_powerup");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.activeEffects.length === 1);
+
+    grantHeld(p1.roomId, p1.sessionId, "surge");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "surge");
+    p1.send("use_powerup");
+    await waitFor(() => puEvents.some((e) => e.kind === "cancelled"), 2000);
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.activeEffects.length === 0, 1500);
+
+    // P1 casts hold_lock on P2 -> P2's hold is rejected, and a follow-up mirror overflows to +2 rows!
+    grantHeld(p1.roomId, p1.sessionId, "hold_lock");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "hold_lock");
+    p1.send("use_powerup");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.activeEffects.some((e) => e.id === "hold_lock"), 2000);
+
+    const eng2 = getServerEngine(p1.roomId, p2.sessionId);
+    const prevType = eng2.active!.type;
+    p2.send("piece_lock", {
+      ...buildLockForDrop(eng2),
+      usedHold: true,
+      boardEpoch: eng2.boardEpoch,
+    });
+    await sleep(60);
+    expect(eng2.hold).toBeNull();
+    expect(eng2.active!.type).toBe(prevType);
+
+    // Anti-stunlock: casting mirror while hold_lock active -> +2 garbage rows
+    const beforeGarbage = eng2.getTotalPendingGarbage();
+    grantHeld(p1.roomId, p1.sessionId, "mirror");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "mirror");
+    p1.send("use_powerup");
+    await waitFor(() => puEvents.some((e) => e.kind === "overflow"), 2000);
+    expect(eng2.getTotalPendingGarbage()).toBe(beforeGarbage + 2);
+
+    await p1.leave(true);
+    await p2.leave(true);
+  });
+
+  it("handles Shield blocking, 250ms clutch grace, Sweep, and Swap telegraph/block/exec/refund", async () => {
+    const { p1, p2, puEvents } = await startTwoPlayerMatch({
+      powerUpsVote: "on",
+      _timings: { shieldClutchGraceMs: 400, swapTelegraphMs: 220 },
+    });
+
+    // Shield blocks sabotage
+    grantHeld(p1.roomId, p2.sessionId, "shield");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.heldPowerUp === "shield");
+    p2.send("use_powerup");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.activeEffects.some((e) => e.id === "shield"));
+
+    grantHeld(p1.roomId, p1.sessionId, "fog");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "fog");
+    p1.send("use_powerup");
+    await waitFor(() => puEvents.some((e) => e.kind === "blocked" && e.note === "Blocked Blindfold"), 2000);
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.activeEffects.length === 0, 1500);
+
+    // Shield 250ms clutch grace cancels freshly arrived garbage packet
+    const eng2 = getServerEngine(p1.roomId, p2.sessionId);
+    eng2.queueGarbage({
+      id: "clutch_g1",
+      rows: 4,
+      gapCols: [1, 2, 3, 4],
+      senderId: p1.sessionId,
+      senderName: "Alpha",
+      senderColorIndex: 0,
+      createdAt: Date.now(),
+      readyAt: Date.now() + GARBAGE_WARNING_MS,
+    });
+    grantHeld(p1.roomId, p2.sessionId, "shield");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.heldPowerUp === "shield");
+    p2.send("use_powerup");
+    await waitFor(() => eng2.getTotalPendingGarbage() === 0, 2000);
+
+    // Sweep removes bottom 3 rows with 0 attacks sent
+    const eng1 = getServerEngine(p1.roomId, p1.sessionId);
+    for (let r = 17; r <= 19; r++) {
+      for (let x = 0; x < eng1.cols; x++) eng1.setCell(x, r + HIDDEN_ROWS, 3);
+    }
+    const epochBeforeSweep = eng1.boardEpoch;
+    grantHeld(p1.roomId, p1.sessionId, "sweep");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "sweep");
+    p1.send("use_powerup");
+    await waitFor(() => eng1.boardEpoch > epochBeforeSweep, 2000);
+    expect(eng1.getCell(0, 19 + HIDDEN_ROWS)).toBe(0);
+    expect(eng1.rowsSent).toBe(0);
+
+    // Swap telegraph blocked by Shield during telegraph window
+    grantHeld(p1.roomId, p1.sessionId, "swap");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "swap");
+    p1.send("use_powerup");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.swapTelegraphEndsAt > 0, 2000);
+    grantHeld(p1.roomId, p2.sessionId, "shield");
+    await waitFor(() => p2.state.players.get(p2.sessionId)?.heldPowerUp === "shield");
+    p2.send("use_powerup");
+    await waitFor(() => puEvents.some((e) => e.kind === "blocked" && e.note === "Blocked Swap"), 2000);
+
+    // Real Swap executes after telegraph and clears top 4 visible rows
+    eng1.setCell(0, 19 + HIDDEN_ROWS, 1);
+    eng2.setCell(2, 19 + HIDDEN_ROWS, 5);
+    grantHeld(p1.roomId, p1.sessionId, "swap");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "swap");
+    p1.send("use_powerup");
+    await waitFor(() => puEvents.some((e) => e.kind === "swap_done"), 2500);
+    expect(eng1.getCell(2, 19 + HIDDEN_ROWS)).toBe(5);
+    expect(eng2.getCell(0, 19 + HIDDEN_ROWS)).toBe(1);
+
+    await p1.leave(true);
+    await p2.leave(true);
+  });
+
+  it("shifts active effects during Chaos pause and clears power-up state on return to lobby", async () => {
+    const { p1, p2 } = await startTwoPlayerMatch({
+      powerUpsVote: "on",
+      flowMode: "chaos",
+      _timings: { flowPickMs: 200, flowResumeCountdownMs: 60, chaosShiftIntervalMs: 300 },
+    });
+
+    grantHeld(p1.roomId, p1.sessionId, "shield");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.heldPowerUp === "shield");
+    p1.send("use_powerup");
+    await waitFor(() => p1.state.players.get(p1.sessionId)?.activeEffects.length === 1);
+    const expiryBefore = p1.state.players.get(p1.sessionId)!.activeEffects[0].expiresAt;
+
+    // Wait for Chaos timer to pause & resume
+    await waitFor(() => p1.state.phase === "flow_pick", 2000);
+    await waitFor(() => p1.state.phase === "playing" && p1.state.flowShiftCount >= 1, 2000);
+    const expiryAfter = p1.state.players.get(p1.sessionId)!.activeEffects[0]?.expiresAt ?? 0;
+    expect(expiryAfter).toBeGreaterThan(expiryBefore);
+
+    // Eliminate P2 -> Results -> Lobby clears all power-up fields (skip Chaos pauses safely)
+    await waitFor(() => p1.state.phase === "playing", 2000);
+    const eng2 = getServerEngine(p1.roomId, p2.sessionId);
+    // Block top visible row and spawn O directly in the spawn column so P2 tops out on the next lock
+    for (let x = 0; x < eng2.cols; x++) {
+      eng2.setCell(x, HIDDEN_ROWS, 2);
+    }
+    eng2.spawnPieceOfType("O");
+    p2.send("piece_lock", { ...buildLockForDrop(eng2), boardEpoch: eng2.boardEpoch });
+    await waitFor(() => p1.state.phase === "results", 4000);
+    expect(p1.state.players.get(p1.sessionId)?.activeEffects.length).toBe(0);
+    expect(p1.state.players.get(p1.sessionId)?.heldPowerUp).toBe("");
+
+    p1.send("play_again", { vote: "no" });
+    await waitFor(() => p1.state.phase === "lobby", 2000);
+    expect(p1.state.players.get(p1.sessionId)?.votePowerUps).toBe("");
 
     await p1.leave(true);
     await p2.leave(true);

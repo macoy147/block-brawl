@@ -5,7 +5,6 @@ import {
   HIDDEN_ROWS,
   LOCK_DELAY_MS,
   MAPS,
-  MAX_GARBAGE_RISE_PER_LOCK,
   MAX_LOCK_RESETS,
   PIECE_TO_CELL,
 } from "./constants.js";
@@ -22,6 +21,11 @@ import {
   getSpawnPosition,
   rotateState,
 } from "./srs.js";
+import {
+  CODE_TO_POWERUP,
+  SWAP_SAFETY_CLEAR_ROWS,
+  type PowerUpId,
+} from "./powerups.js";
 import type {
   ActivePiece,
   BoardSnapshot,
@@ -44,6 +48,11 @@ export interface AuthoritativeLockPayload {
   lastKickIndex: number;
   hardDropDist: number;
   softDropCells: number;
+  boardEpoch?: number;
+}
+
+export interface AuthoritativeLockOptions {
+  holdLocked?: boolean;
 }
 
 export class BoardEngine {
@@ -56,7 +65,9 @@ export class BoardEngine {
   readonly bag: SevenBagSequence;
 
   grid: number[];
+  itemGrid: number[];
   rowSenders: string[];
+  boardEpoch = 0;
   pieceIndex = 0;
   active: ActivePiece | null = null;
   hold: PieceType | null = null;
@@ -83,7 +94,41 @@ export class BoardEngine {
     this.totalRows = map.rows + HIDDEN_ROWS;
     this.bag = new SevenBagSequence(this.seed);
     this.grid = new Array<number>(this.cols * this.totalRows).fill(0);
+    this.itemGrid = new Array<number>(this.cols * this.totalRows).fill(0);
     this.rowSenders = new Array<string>(this.totalRows).fill("");
+  }
+
+  getItemCell(x: number, y: number): number {
+    if (x < 0 || x >= this.cols || y < 0 || y >= this.totalRows) return 0;
+    return this.itemGrid[y * this.cols + x];
+  }
+
+  setItemCell(x: number, y: number, code: number): void {
+    if (x < 0 || x >= this.cols || y < 0 || y >= this.totalRows) return;
+    this.itemGrid[y * this.cols + x] = code;
+  }
+
+  countItemBlocks(): number {
+    let count = 0;
+    for (let i = 0; i < this.itemGrid.length; i++) {
+      if (this.itemGrid[i] !== 0) count += 1;
+    }
+    return count;
+  }
+
+  findValidItemSpawnCells(): Array<{ x: number; y: number }> {
+    const candidates: Array<{ x: number; y: number }> = [];
+    for (let y = HIDDEN_ROWS; y < this.totalRows; y++) {
+      const rowStart = y * this.cols;
+      for (let x = 0; x < this.cols; x++) {
+        const idx = rowStart + x;
+        const val = this.grid[idx];
+        if (val > 0 && val < GARBAGE_CELL_BASE && this.itemGrid[idx] === 0) {
+          candidates.push({ x, y });
+        }
+      }
+    }
+    return candidates;
   }
 
   getCell(x: number, y: number): number {
@@ -147,11 +192,14 @@ export class BoardEngine {
     return this.bag.peek(this.pieceIndex, count);
   }
 
-  getGravityIntervalMs(): number {
+  getGravityIntervalMs(gravityMultiplier = 1): number {
     const diff = DIFFICULTIES[this.difficultyId];
     const steps = Math.max(0, this.elapsedMatchMs) / (diff.speedUpIntervalSec * 1000);
     const interval = diff.baseGravityMs * Math.pow(diff.speedDecayFactor, steps);
-    return Math.max(diff.minGravityMs, interval);
+    const clampedBase = Math.max(diff.minGravityMs, interval);
+    const mult = gravityMultiplier > 0 && Number.isFinite(gravityMultiplier) ? gravityMultiplier : 1;
+    // Higher multiplier = faster falling = smaller interval
+    return Math.max(25, clampedBase / mult);
   }
 
   private onSuccessfulMoveOrRotate(wasGroundedBefore: boolean): void {
@@ -204,8 +252,8 @@ export class BoardEngine {
     return false;
   }
 
-  holdPiece(): boolean {
-    if (!this.active || !this.alive || !this.canHold) return false;
+  holdPiece(holdLocked = false): boolean {
+    if (holdLocked || !this.active || !this.alive || !this.canHold) return false;
     const currentType = this.active.type;
     this.canHold = false;
     if (this.hold === null) {
@@ -279,11 +327,12 @@ export class BoardEngine {
     nowMs: number,
     isSolo: boolean,
     softDropHeld: boolean,
+    gravityMultiplier = 1,
   ): { locked?: LockResult; movedDown: boolean } {
     if (!this.alive || !this.active) return { movedDown: false };
     this.elapsedMatchMs += dtMs;
 
-    const baseInterval = this.getGravityIntervalMs();
+    const baseInterval = this.getGravityIntervalMs(gravityMultiplier);
     const interval = softDropHeld
       ? Math.min(baseInterval, Math.max(95, Math.min(baseInterval / 4, 130)))
       : baseInterval;
@@ -343,6 +392,7 @@ export class BoardEngine {
         alive: this.alive,
         scoreDelta: 0,
         overflowed: false,
+        collectedItems: [],
       };
     }
 
@@ -358,7 +408,9 @@ export class BoardEngine {
     // Scan and clear full rows
     let cleared = 0;
     const clearedRows: number[] = [];
+    const fullRowIndices: number[] = [];
     const newGrid: number[] = [];
+    const newItemGrid: number[] = [];
     const newRowSenders: string[] = [];
 
     for (let y = 0; y < this.totalRows; y++) {
@@ -372,20 +424,37 @@ export class BoardEngine {
       }
       if (full) {
         cleared += 1;
+        fullRowIndices.push(y);
         const visY = y - HIDDEN_ROWS;
         if (visY >= 0) clearedRows.push(visY);
       } else {
         for (let x = 0; x < this.cols; x++) {
           newGrid.push(this.grid[rowStart + x]);
+          newItemGrid.push(this.itemGrid[rowStart + x]);
         }
         newRowSenders.push(this.rowSenders[y]);
       }
     }
 
+    // Collect items deterministically bottom-to-top, left-to-right
+    const collectedItems: PowerUpId[] = [];
+    for (let r = fullRowIndices.length - 1; r >= 0; r--) {
+      const rowStart = fullRowIndices[r] * this.cols;
+      for (let x = 0; x < this.cols; x++) {
+        const code = this.itemGrid[rowStart + x];
+        if (code !== 0) {
+          const id = CODE_TO_POWERUP[code];
+          if (id) collectedItems.push(id);
+        }
+      }
+    }
+
     if (cleared > 0) {
       const emptyPrefix = new Array<number>(cleared * this.cols).fill(0);
+      const emptyItemPrefix = new Array<number>(cleared * this.cols).fill(0);
       const senderPrefix = new Array<string>(cleared).fill("");
       this.grid = emptyPrefix.concat(newGrid);
+      this.itemGrid = emptyItemPrefix.concat(newItemGrid);
       this.rowSenders = senderPrefix.concat(newRowSenders);
     }
 
@@ -393,12 +462,15 @@ export class BoardEngine {
     const clearKind = resolveClearKind(cleared, tSpinStatus);
 
     this.comboCount = cleared > 0 ? this.comboCount + 1 : 0;
+    const mapCfg = MAPS[this.mapId];
     const attackInfo = calculateAttack({
       clearKind,
       linesCleared: cleared,
       wasB2B: this.b2bActive,
       comboCount: this.comboCount,
       isPerfectClear,
+      attackMultiplier: mapCfg.attackMultiplier,
+      ultraSingleAttack: Boolean(mapCfg.isUltra),
     });
 
     this.b2bActive = attackInfo.nextB2B;
@@ -459,14 +531,94 @@ export class BoardEngine {
       alive: this.alive,
       scoreDelta,
       overflowed,
+      collectedItems,
     };
+  }
+
+  sweepBottomRows(count: number): { sweptRows: number } {
+    const safeCount = Math.max(0, Math.min(this.visibleRows, count | 0));
+    if (safeCount === 0) return { sweptRows: 0 };
+
+    // Remove the bottom-most non-empty rows up to safeCount (never collects items or sends attacks)
+    let sweptRows = 0;
+    let bottom = this.totalRows - 1;
+    while (sweptRows < safeCount && bottom >= 0) {
+      let hasBlock = false;
+      const rowStart = bottom * this.cols;
+      for (let x = 0; x < this.cols; x++) {
+        if (this.grid[rowStart + x] !== 0) {
+          hasBlock = true;
+          break;
+        }
+      }
+      if (!hasBlock) {
+        bottom -= 1;
+        continue;
+      }
+      this.grid.splice(rowStart, this.cols);
+      this.itemGrid.splice(rowStart, this.cols);
+      this.rowSenders.splice(bottom, 1);
+      this.grid.unshift(...new Array<number>(this.cols).fill(0));
+      this.itemGrid.unshift(...new Array<number>(this.cols).fill(0));
+      this.rowSenders.unshift("");
+      sweptRows += 1;
+      // Keep `bottom` index at same slot since rows shifted down by 1
+    }
+
+    if (sweptRows > 0) {
+      this.boardEpoch += 1;
+    }
+    return { sweptRows };
+  }
+
+  static swapBoards(
+    a: BoardEngine,
+    b: BoardEngine,
+    safetyClearRows = SWAP_SAFETY_CLEAR_ROWS,
+  ): void {
+    const tmpGrid = a.grid;
+    const tmpItemGrid = a.itemGrid;
+    const tmpSenders = a.rowSenders;
+
+    a.grid = b.grid;
+    a.itemGrid = b.itemGrid;
+    a.rowSenders = b.rowSenders;
+
+    b.grid = tmpGrid;
+    b.itemGrid = tmpItemGrid;
+    b.rowSenders = tmpSenders;
+
+    const clearTopSafety = (eng: BoardEngine): void => {
+      const clearRows = Math.min(eng.totalRows, HIDDEN_ROWS + Math.max(0, safetyClearRows | 0));
+      for (let y = 0; y < clearRows; y++) {
+        const rowStart = y * eng.cols;
+        for (let x = 0; x < eng.cols; x++) {
+          eng.grid[rowStart + x] = 0;
+          eng.itemGrid[rowStart + x] = 0;
+        }
+        eng.rowSenders[y] = "";
+      }
+      eng.boardEpoch += 1;
+      if (eng.alive) {
+        const pieceType = eng.active?.type ?? null;
+        if (pieceType) {
+          eng.spawnPieceOfType(pieceType);
+        } else {
+          eng.spawnNextPiece();
+        }
+      }
+    };
+
+    clearTopSafety(a);
+    clearTopSafety(b);
   }
 
   riseReadyGarbage(nowMs: number): { risenRows: number; overflowed: boolean } {
     let risenRows = 0;
     let overflowed = false;
+    const maxRise = MAPS[this.mapId].maxGarbageRisePerLock;
 
-    while (risenRows < MAX_GARBAGE_RISE_PER_LOCK && this.pendingGarbage.length > 0) {
+    while (risenRows < maxRise && this.pendingGarbage.length > 0) {
       const head = this.pendingGarbage[0];
       if (head.readyAt > nowMs) break;
 
@@ -483,13 +635,15 @@ export class BoardEngine {
         }
       }
 
-      // Shift grid and rowSenders up by 1 row
+      // Shift grid, itemGrid, and rowSenders up by 1 row
       this.grid.splice(0, this.cols);
+      this.itemGrid.splice(0, this.cols);
       this.rowSenders.shift();
 
       const cellValue = GARBAGE_CELL_BASE + (head.senderColorIndex % 8);
       for (let x = 0; x < this.cols; x++) {
         this.grid.push(x === gapCol ? 0 : cellValue);
+        this.itemGrid.push(0);
       }
       this.rowSenders.push(head.senderName);
 
@@ -528,16 +682,25 @@ export class BoardEngine {
     payload: AuthoritativeLockPayload,
     nowMs: number,
     isSolo: boolean,
+    opts?: AuthoritativeLockOptions,
   ): { ok: boolean; result?: LockResult; reason?: string } {
     if (!this.alive || !this.active) {
       return { ok: false, reason: "not-alive" };
+    }
+
+    if (payload.boardEpoch !== undefined && payload.boardEpoch !== this.boardEpoch) {
+      return { ok: false, reason: "stale-epoch" };
+    }
+
+    if (payload.usedHold && opts?.holdLocked) {
+      return { ok: false, reason: "hold-locked" };
     }
 
     // Save snapshot so we can roll back cleanly if validation fails
     const backup = this.serializeSnapshot();
 
     if (payload.usedHold) {
-      const heldOk = this.holdPiece();
+      const heldOk = this.holdPiece(opts?.holdLocked ?? false);
       if (!heldOk || !this.active) {
         this.loadSnapshot(backup);
         return { ok: false, reason: "invalid-hold" };
@@ -602,7 +765,9 @@ export class BoardEngine {
       difficultyId: this.difficultyId,
       seed: this.seed,
       grid: [...this.grid],
+      itemGrid: [...this.itemGrid],
       rowSenders: [...this.rowSenders],
+      boardEpoch: this.boardEpoch,
       pieceIndex: this.pieceIndex,
       active: this.active ? { ...this.active } : null,
       hold: this.hold,
@@ -622,7 +787,12 @@ export class BoardEngine {
 
   loadSnapshot(snap: BoardSnapshot): void {
     this.grid = [...snap.grid];
+    this.itemGrid =
+      Array.isArray(snap.itemGrid) && snap.itemGrid.length === this.cols * this.totalRows
+        ? [...snap.itemGrid]
+        : new Array<number>(this.cols * this.totalRows).fill(0);
     this.rowSenders = [...snap.rowSenders];
+    this.boardEpoch = typeof snap.boardEpoch === "number" ? snap.boardEpoch : 0;
     this.pieceIndex = snap.pieceIndex;
     this.active = snap.active ? { ...snap.active } : null;
     this.hold = snap.hold;

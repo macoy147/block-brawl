@@ -5,6 +5,7 @@ import {
   BoardEngine,
   CHAOS_SHIFT_INTERVAL_MS,
   COUNTDOWN_DURATION_MS,
+  DEBUFF_IMMUNITY_MS,
   DIFFICULTY_ORDER,
   EMOTES,
   EMOTE_DURATION_MS,
@@ -13,19 +14,33 @@ import {
   FLOW_PICK_DURATION_MS,
   FLOW_RESUME_COUNTDOWN_MS,
   GARBAGE_WARNING_MS,
+  ITEM_SPAWN_INTERVAL_MS,
+  ITEM_SPAWN_PIECE_INTERVAL,
   MAPS,
   MAP_ORDER,
   MAX_PLAYERS,
   MAX_SHOWCASE_VIDEO_MS,
+  PENDING_POWERUP_OFFER_MS,
   PLAYER_ID_MAX_LEN,
   PLAY_AGAIN_DURATION_MS,
+  POWERUPS,
+  POWERUP_TO_CODE,
   RECONNECT_GRACE_MS,
+  SHIELD_CLUTCH_GRACE_MS,
   SOUNDBOARD_CLIPS,
   SOUNDBOARD_COOLDOWN_MS,
+  SWAP_OFFER_ACCEPT_SCORE,
+  SWAP_OFFER_KEEP_SCORE,
+  SWAP_TELEGRAPH_MS,
   VIDEO_PREF_NONE,
   VIDEO_PREF_RANDOM,
   VOTING_DURATION_MS,
   getAllowedNextFlows,
+  getAmplifiedPowerUpParams,
+  isPowerUpId,
+  isSabotagePowerUp,
+  pickWeightedPowerUp,
+  resolveEffectModifiers,
   sanitizeNickname,
   type AttackBannerMessage,
   type AttackMode,
@@ -36,6 +51,7 @@ import {
   type FlowMode,
   type FlowPickMessage,
   type GarbageIncomingMessage,
+  type ItemSpawnMessage,
   type JoinRoomOptions,
   type LockAckMessage,
   type MapId,
@@ -47,11 +63,15 @@ import {
   type PlayAgainMessage,
   type PlayerEliminatedMessage,
   type PodiumShowcaseEntry,
+  type PowerUpEventMessage,
+  type PowerUpId,
   type ReadyMessage,
+  type ReplacePowerUpMessage,
   type SetTargetMessage,
   type SetVideoMessage,
   type SoundboardMessage,
   type SoundboardPlayMessage,
+  type UsePowerUpMessage,
   type VideoClip,
   type VoiceSignalMessage,
   type VoiceSignalRelayMessage,
@@ -60,6 +80,7 @@ import {
   type WelcomeMessage,
 } from "@block-brawl/shared";
 import {
+  ActiveEffectState,
   BrawlRoomState,
   GarbagePreviewState,
   PlayerState,
@@ -85,9 +106,18 @@ export interface BrawlRoomCreateOptions {
     soundboardCooldownMs?: number;
     emoteDurationMs?: number;
     allVotedDelayMs?: number;
+    itemSpawnIntervalMs?: number;
+    itemSpawnPieceInterval?: number;
+    pendingOfferMs?: number;
+    debuffImmunityMs?: number;
+    shieldClutchGraceMs?: number;
+    swapTelegraphMs?: number;
+    effectDurations?: Partial<Record<PowerUpId, number>>;
   };
   /** Optional deterministic match seed used only by automated tests */
   _seed?: number;
+  /** Optional forced power-up pool used only by automated tests */
+  _forcedPowerUpPool?: PowerUpId[];
 }
 
 interface RoomTimings {
@@ -102,6 +132,20 @@ interface RoomTimings {
   soundboardCooldownMs: number;
   emoteDurationMs: number;
   allVotedDelayMs: number;
+  itemSpawnIntervalMs: number;
+  itemSpawnPieceInterval: number;
+  pendingOfferMs: number;
+  debuffImmunityMs: number;
+  shieldClutchGraceMs: number;
+  swapTelegraphMs: number;
+  effectDurations?: Partial<Record<PowerUpId, number>>;
+}
+
+interface PendingSwapEntry {
+  id: string;
+  casterId: string;
+  targetId: string;
+  execAt: number;
 }
 
 export const activeRooms = new Set<BrawlRoom>();
@@ -120,8 +164,13 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       difficultyId?: DifficultyId;
       attackMode?: AttackMode;
       flowMode?: FlowMode;
+      powerUps?: "on" | "off";
     }
   >();
+  private itemSpawnTrackers = new Map<string, { lastSpawnAt: number; piecesSinceSpawn: number }>();
+  private pendingSwaps = new Map<string, PendingSwapEntry>();
+  private swapSeq = 0;
+  private forcedPowerUpPool: PowerUpId[] | null = null;
   private confirmedVoteThisRound = new Set<string>();
   private phaseTimer: ReturnType<typeof setTimeout> | null = null;
   private forfeitTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -129,6 +178,8 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   private nextSeatIndex = 0;
   private isSoloRoom = false;
   private hasCustomPlayAgainTiming = false;
+  private hasCustomItemSpawnInterval = false;
+  private hasCustomItemSpawnPieceInterval = false;
   private timings: RoomTimings = {
     votingMs: VOTING_DURATION_MS,
     countdownMs: COUNTDOWN_DURATION_MS,
@@ -141,6 +192,12 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     soundboardCooldownMs: SOUNDBOARD_COOLDOWN_MS,
     emoteDurationMs: EMOTE_DURATION_MS,
     allVotedDelayMs: 1200,
+    itemSpawnIntervalMs: ITEM_SPAWN_INTERVAL_MS,
+    itemSpawnPieceInterval: ITEM_SPAWN_PIECE_INTERVAL,
+    pendingOfferMs: PENDING_POWERUP_OFFER_MS,
+    debuffImmunityMs: DEBUFF_IMMUNITY_MS,
+    shieldClutchGraceMs: SHIELD_CLUTCH_GRACE_MS,
+    swapTelegraphMs: SWAP_TELEGRAPH_MS,
   };
   private votingShortened = false;
   private flowPickShortened = false;
@@ -173,9 +230,18 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       if (options._timings.playAgainMs !== undefined) {
         this.hasCustomPlayAgainTiming = true;
       }
+      if (options._timings.itemSpawnIntervalMs !== undefined) {
+        this.hasCustomItemSpawnInterval = true;
+      }
+      if (options._timings.itemSpawnPieceInterval !== undefined) {
+        this.hasCustomItemSpawnPieceInterval = true;
+      }
     }
     if (typeof options._seed === "number") {
       this.fixedTestSeed = options._seed >>> 0;
+    }
+    if (Array.isArray(options._forcedPowerUpPool) && options._forcedPowerUpPool.length > 0) {
+      this.forcedPowerUpPool = options._forcedPowerUpPool.filter((id) => isPowerUpId(id));
     }
     if (options.solo) {
       this.isSoloRoom = true;
@@ -224,6 +290,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       if (msg.flowMode && FLOW_MODES.includes(msg.flowMode)) {
         player.voteFlowMode = msg.flowMode;
         saved.flowMode = msg.flowMode;
+      }
+      if (!this.isSoloRoom && (msg.powerUps === "on" || msg.powerUps === "off")) {
+        player.votePowerUps = msg.powerUps;
+        saved.powerUps = msg.powerUps;
       }
       this.lastPlayerVotes.set(player.playerId, saved);
       this.confirmedVoteThisRound.add(client.sessionId);
@@ -282,8 +352,12 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       const now = Date.now();
       const isSolo = this.state.initialPlayerCount <= 1;
       engine.elapsedMatchMs = Math.max(0, now - this.state.matchStartedAt);
+      this.pruneExpiredEffects(player, now);
+      const mods = resolveEffectModifiers(player.activeEffects, now, this.state.mapId as MapId);
 
-      const applied = engine.applyAuthoritativeLock(msg, now, isSolo);
+      const applied = engine.applyAuthoritativeLock(msg, now, isSolo, {
+        holdLocked: mods.lockHold,
+      });
       if (!applied.ok || !applied.result) {
         this.sendBoardSync(client, engine, "resync", now);
         return;
@@ -306,6 +380,11 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
       if (result.risenRows > 0) {
         this.sendBoardSync(client, engine, "garbage-rise", now);
+      }
+
+      if (!isSolo && this.state.powerUpsEnabled && result.alive) {
+        this.handleCollectedItems(player, result.collectedItems, now);
+        this.onPieceLockedItemSpawn(player, engine, now);
       }
 
       if (!isSolo && result.netAttack > 0) {
@@ -333,6 +412,14 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       const target = this.state.players.get(msg.targetId);
       if (!target || !target.alive) return;
       player.targetId = target.sessionId;
+    });
+
+    this.onMessage<UsePowerUpMessage>("use_powerup", (client, msg) => {
+      this.handleUsePowerUp(client.sessionId, msg?.targetId, Date.now());
+    });
+
+    this.onMessage<ReplacePowerUpMessage>("replace_powerup", (client, msg) => {
+      this.handleReplacePowerUp(client.sessionId, Boolean(msg?.accept), Date.now());
     });
 
     this.onMessage<SoundboardMessage>("soundboard", (client, msg) => {
@@ -892,6 +979,21 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     next.voiceJoined = false;
     next.voiceMuted = true;
     next.voiceSpeaking = false;
+    next.votePowerUps = src.votePowerUps;
+    next.heldPowerUp = src.heldPowerUp;
+    next.pendingPowerUp = src.pendingPowerUp;
+    next.pendingPowerUpExpiresAt = src.pendingPowerUpExpiresAt;
+    next.debuffImmuneUntil = src.debuffImmuneUntil;
+    next.swapTelegraphEndsAt = src.swapTelegraphEndsAt;
+    next.swapTelegraphFrom = src.swapTelegraphFrom;
+    src.activeEffects.forEach((e) => {
+      const ae = new ActiveEffectState();
+      ae.id = e.id;
+      ae.expiresAt = e.expiresAt;
+      ae.sourceName = e.sourceName;
+      ae.charges = typeof e.charges === "number" ? e.charges : 1;
+      next.activeEffects.push(ae);
+    });
     return next;
   }
 
@@ -932,6 +1034,15 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     if (this.confirmedVoteThisRound.has(oldSessionId)) {
       this.confirmedVoteThisRound.delete(oldSessionId);
       this.confirmedVoteThisRound.add(newSessionId);
+    }
+    if (this.itemSpawnTrackers.has(oldSessionId)) {
+      const tracker = this.itemSpawnTrackers.get(oldSessionId)!;
+      this.itemSpawnTrackers.delete(oldSessionId);
+      this.itemSpawnTrackers.set(newSessionId, tracker);
+    }
+    for (const swap of this.pendingSwaps.values()) {
+      if (swap.casterId === oldSessionId) swap.casterId = newSessionId;
+      if (swap.targetId === oldSessionId) swap.targetId = newSessionId;
     }
 
     this.state.players.forEach((p) => {
@@ -1053,11 +1164,13 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
         p.voteDifficulty = prev?.difficultyId ?? this.state.difficultyId;
         p.voteAttackMode = prev?.attackMode ?? this.state.attackMode;
         p.voteFlowMode = prev?.flowMode ?? this.state.flowMode;
+        p.votePowerUps = this.isSoloRoom ? "" : (prev?.powerUps ?? (this.state.powerUpsEnabled ? "on" : "off"));
       } else {
         p.voteMap = "";
         p.voteDifficulty = "";
         p.voteAttackMode = "";
         p.voteFlowMode = "";
+        p.votePowerUps = "";
       }
       p.voteFlowPick = "";
       p.playAgainVote = "";
@@ -1065,7 +1178,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       p.emoteExpiresAt = 0;
       p.pendingGarbage.clear();
       p.pendingGarbageCount = 0;
+      this.clearPlayerPowerUpState(p);
     });
+    this.itemSpawnTrackers.clear();
+    this.pendingSwaps.clear();
 
     this.setPhaseTimer(this.timings.votingMs, () => this.finishVoting());
   }
@@ -1107,7 +1223,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       p.emoteExpiresAt = 0;
       p.pendingGarbage.clear();
       p.pendingGarbageCount = 0;
+      this.clearPlayerPowerUpState(p);
     });
+    this.itemSpawnTrackers.clear();
+    this.pendingSwaps.clear();
 
     this.startCountdown();
   }
@@ -1169,6 +1288,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     const diffVotes: string[] = [];
     const modeVotes: string[] = [];
     const flowVotes: string[] = [];
+    const powerUpVotes: string[] = [];
 
     let connectedCount = 0;
     this.state.players.forEach((p) => {
@@ -1177,6 +1297,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       if (p.voteDifficulty) diffVotes.push(p.voteDifficulty);
       if (p.voteAttackMode) modeVotes.push(p.voteAttackMode);
       if (p.voteFlowMode) flowVotes.push(p.voteFlowMode);
+      if (!this.isSoloRoom && p.votePowerUps) powerUpVotes.push(p.votePowerUps);
     });
 
     this.state.mapId = this.pickWinner(MAP_ORDER, mapVotes);
@@ -1189,6 +1310,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       flowVotes.length === 0 ? "down" : this.pickWinner(FLOW_MODES, flowVotes);
     this.state.flowMode = winningFlowMode;
     this.state.activeFlow = winningFlowMode === "chaos" ? "down" : winningFlowMode;
+    this.state.powerUpsEnabled =
+      this.isSoloRoom || powerUpVotes.length === 0
+        ? false
+        : this.pickWinner(["off", "on"] as const, powerUpVotes) === "on";
     this.state.flowShiftCount = 0;
     this.state.flowTriggerName = "";
     this.state.flowTriggerColorIndex = 0;
@@ -1234,6 +1359,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       p.soundCooldownUntil = 0;
       p.pendingGarbage.clear();
       p.pendingGarbageCount = 0;
+      this.clearPlayerPowerUpState(p);
       p.boardCells = engine.encodeVisibleBoard();
 
       if (this.state.attackMode === "target" && orderedPlayers.length > 1) {
@@ -1282,6 +1408,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     this.state.players.forEach((p, sid) => {
       const engine = this.engines.get(sid);
       if (!engine) return;
+      this.itemSpawnTrackers.set(sid, { lastSpawnAt: now, piecesSinceSpawn: 0 });
       engine.spawnNextPiece();
       this.syncPlayerFromEngine(p, engine);
       const client = this.clients.find((c) => c.sessionId === sid);
@@ -1312,14 +1439,42 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
         player.activeEmote = "";
       }
 
+      if (!isSolo && this.state.powerUpsEnabled) {
+        this.pruneExpiredEffects(player, now);
+        if (player.pendingPowerUp && now >= player.pendingPowerUpExpiresAt) {
+          this.handleReplacePowerUp(sid, false, now);
+        }
+        if (player.alive && player.connected) {
+          const tracker = this.itemSpawnTrackers.get(sid);
+          const engine = this.engines.get(sid);
+          const amp = this.getMapPowerUpParams();
+          const spawnIntervalMs = this.hasCustomItemSpawnInterval
+            ? this.timings.itemSpawnIntervalMs
+            : amp.itemSpawnIntervalMs;
+          if (
+            tracker &&
+            engine &&
+            engine.countItemBlocks() < amp.maxBoardItemBlocks &&
+            now - tracker.lastSpawnAt >= spawnIntervalMs
+          ) {
+            this.trySpawnItemOnBoard(player, engine, now);
+          }
+        }
+      }
+
       // Disconnected players' boards keep running on the server until they reconnect or time out
       if (!player.connected && player.alive) {
         const engine = this.engines.get(sid);
         if (!engine) return;
         engine.elapsedMatchMs = Math.max(0, now - this.state.matchStartedAt);
-        const step = engine.tick(dtMs, now, isSolo, false);
+        const mods = resolveEffectModifiers(player.activeEffects, now, this.state.mapId as MapId);
+        const step = engine.tick(dtMs, now, isSolo, false, mods.gravityMultiplier);
         this.syncPlayerFromEngine(player, engine);
         if (step.locked) {
+          if (!isSolo && this.state.powerUpsEnabled && step.locked.alive) {
+            this.handleCollectedItems(player, step.locked.collectedItems, now);
+            this.onPieceLockedItemSpawn(player, engine, now);
+          }
           if (!isSolo && step.locked.netAttack > 0) {
             this.routeAttack(
               player,
@@ -1345,6 +1500,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
         }
       }
     });
+
+    if (!isSolo && this.state.powerUpsEnabled && this.pendingSwaps.size > 0) {
+      this.processPendingSwaps(now);
+    }
   }
 
   private startFlowPick(
@@ -1449,6 +1608,22 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       if (player.soundCooldownUntil > 0) {
         player.soundCooldownUntil += pausedMs;
       }
+      if (player.pendingPowerUpExpiresAt > 0) {
+        player.pendingPowerUpExpiresAt += pausedMs;
+      }
+      if (player.debuffImmuneUntil > 0) {
+        player.debuffImmuneUntil += pausedMs;
+      }
+      if (player.swapTelegraphEndsAt > 0) {
+        player.swapTelegraphEndsAt += pausedMs;
+      }
+      player.activeEffects.forEach((eff) => {
+        if (eff.expiresAt > 0) eff.expiresAt += pausedMs;
+      });
+      const tracker = this.itemSpawnTrackers.get(sid);
+      if (tracker && tracker.lastSpawnAt > 0) {
+        tracker.lastSpawnAt += pausedMs;
+      }
       if (!player.connected && player.alive) {
         if (player.reconnectDeadline > 0) {
           player.reconnectDeadline += pausedMs;
@@ -1476,6 +1651,9 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
         }
       }
     });
+    for (const swap of this.pendingSwaps.values()) {
+      swap.execAt += pausedMs;
+    }
   }
 
   private syncPlayerFromEngine(player: PlayerState, engine: BoardEngine): void {
@@ -1563,6 +1741,26 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       const engine = this.engines.get(receiver.sessionId);
       if (!engine) continue;
 
+      if (this.state.powerUpsEnabled) {
+        this.pruneExpiredEffects(receiver, now);
+        const shieldRes = this.consumeShieldCharge(receiver);
+        if (shieldRes.blocked) {
+          this.emitPowerUpEvent({
+            kind: "blocked",
+            powerUpId: "shield",
+            actorId: receiver.sessionId,
+            actorName: receiver.name,
+            actorColorIndex: receiver.colorIndex,
+            targetId: sender.sessionId,
+            targetName: sender.name,
+            targetColorIndex: sender.colorIndex,
+            note: shieldRes.remaining > 0 ? `${rows} rows · ${shieldRes.remaining} left` : `${rows} rows`,
+            amplified: this.getMapPowerUpParams().isUltra,
+          });
+          continue;
+        }
+      }
+
       const gapCols: number[] = [];
       for (let i = 0; i < rows; i++) {
         gapCols.push(randomInt(0, cols));
@@ -1627,6 +1825,8 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     player.activeType = "";
     player.targetId = "";
     player.survivalMs = Math.max(0, now - this.state.matchStartedAt);
+    this.clearPlayerPowerUpState(player);
+    this.cancelPendingSwapsForPlayer(sessionId, now);
 
     const alivePlayers = this.getAlivePlayers();
 
@@ -1745,11 +1945,14 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     const cryUntil = now + Math.max(this.timings.emoteDurationMs, effectivePlayAgainMs);
     this.state.players.forEach((p) => {
       p.playAgainVote = "";
+      this.clearPlayerPowerUpState(p);
       if (!p.alive || (winner && p.sessionId !== winner.sessionId)) {
         p.activeEmote = "😭";
         p.emoteExpiresAt = cryUntil;
       }
     });
+    this.itemSpawnTrackers.clear();
+    this.pendingSwaps.clear();
 
     if (willShowcase) {
       this.broadcast("match_showcase", showcase);
@@ -1844,9 +2047,645 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       p.boardCells = "";
       p.pendingGarbage.clear();
       p.pendingGarbageCount = 0;
+      p.votePowerUps = "";
+      this.clearPlayerPowerUpState(p);
     });
+    this.itemSpawnTrackers.clear();
+    this.pendingSwaps.clear();
 
     this.reassignHost();
     this.unlock().catch(() => {});
+  }
+
+  // ==================== Power-Ups Pipeline ====================
+
+  private getMapPowerUpParams() {
+    return getAmplifiedPowerUpParams(this.state.mapId as MapId);
+  }
+
+  private getEffectDurationMs(id: PowerUpId): number {
+    const override = this.timings.effectDurations?.[id];
+    if (typeof override === "number" && override >= 0) return override;
+    const amp = this.getMapPowerUpParams();
+    return Math.round(POWERUPS[id].durationMs * amp.durationMultiplier);
+  }
+
+  private clearPlayerPowerUpState(player: PlayerState): void {
+    player.heldPowerUp = "";
+    player.pendingPowerUp = "";
+    player.pendingPowerUpExpiresAt = 0;
+    player.debuffImmuneUntil = 0;
+    player.swapTelegraphEndsAt = 0;
+    player.swapTelegraphFrom = "";
+    player.activeEffects.clear();
+  }
+
+  private pruneExpiredEffects(player: PlayerState, now: number): void {
+    for (let i = player.activeEffects.length - 1; i >= 0; i--) {
+      const eff = player.activeEffects[i];
+      if (!eff || eff.expiresAt <= now) {
+        player.activeEffects.splice(i, 1);
+      }
+    }
+  }
+
+  private consumeActiveEffect(player: PlayerState, id: PowerUpId): boolean {
+    for (let i = player.activeEffects.length - 1; i >= 0; i--) {
+      if (player.activeEffects[i]?.id === id) {
+        player.activeEffects.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private consumeShieldCharge(player: PlayerState): { blocked: boolean; remaining: number } {
+    for (let i = player.activeEffects.length - 1; i >= 0; i--) {
+      const eff = player.activeEffects[i];
+      if (eff?.id === "shield") {
+        const cur = typeof eff.charges === "number" && eff.charges > 0 ? eff.charges : 1;
+        if (cur > 1) {
+          eff.charges = cur - 1;
+          return { blocked: true, remaining: eff.charges };
+        }
+        player.activeEffects.splice(i, 1);
+        return { blocked: true, remaining: 0 };
+      }
+    }
+    return { blocked: false, remaining: 0 };
+  }
+
+  private upsertActiveEffect(
+    player: PlayerState,
+    id: PowerUpId,
+    expiresAt: number,
+    sourceName: string,
+    charges = 1,
+  ): void {
+    for (let i = 0; i < player.activeEffects.length; i++) {
+      const existing = player.activeEffects[i];
+      if (existing && existing.id === id) {
+        existing.expiresAt = expiresAt;
+        existing.sourceName = sourceName;
+        existing.charges = charges;
+        return;
+      }
+    }
+    const ae = new ActiveEffectState();
+    ae.id = id;
+    ae.expiresAt = expiresAt;
+    ae.sourceName = sourceName;
+    ae.charges = charges;
+    player.activeEffects.push(ae);
+  }
+
+  private emitPowerUpEvent(msg: PowerUpEventMessage): void {
+    this.broadcast("powerup_event", msg);
+  }
+
+  private onPieceLockedItemSpawn(player: PlayerState, engine: BoardEngine, now: number): void {
+    let tracker = this.itemSpawnTrackers.get(player.sessionId);
+    if (!tracker) {
+      tracker = { lastSpawnAt: now, piecesSinceSpawn: 0 };
+      this.itemSpawnTrackers.set(player.sessionId, tracker);
+    }
+    tracker.piecesSinceSpawn += 1;
+    const amp = this.getMapPowerUpParams();
+    if (engine.countItemBlocks() >= amp.maxBoardItemBlocks) return;
+    const spawnPieceInterval = this.hasCustomItemSpawnPieceInterval
+      ? this.timings.itemSpawnPieceInterval
+      : amp.itemSpawnPieceInterval;
+    const spawnIntervalMs = this.hasCustomItemSpawnInterval
+      ? this.timings.itemSpawnIntervalMs
+      : amp.itemSpawnIntervalMs;
+    if (
+      tracker.piecesSinceSpawn >= spawnPieceInterval ||
+      now - tracker.lastSpawnAt >= spawnIntervalMs
+    ) {
+      this.trySpawnItemOnBoard(player, engine, now);
+    }
+  }
+
+  private trySpawnItemOnBoard(player: PlayerState, engine: BoardEngine, now: number): boolean {
+    const candidates = engine.findValidItemSpawnCells();
+    if (candidates.length === 0) return false;
+    const cell = candidates[randomInt(0, candidates.length)];
+    const powerUpId = pickWeightedPowerUp(
+      () => randomInt(0, 1_000_000) / 1_000_000,
+      this.forcedPowerUpPool ?? undefined,
+    );
+    engine.setItemCell(cell.x, cell.y, POWERUP_TO_CODE[powerUpId]);
+
+    const tracker = this.itemSpawnTrackers.get(player.sessionId);
+    if (tracker) {
+      tracker.lastSpawnAt = now;
+      tracker.piecesSinceSpawn = 0;
+    } else {
+      this.itemSpawnTrackers.set(player.sessionId, { lastSpawnAt: now, piecesSinceSpawn: 0 });
+    }
+
+    const client = this.clients.find((c) => c.sessionId === player.sessionId);
+    if (client) {
+      const msg: ItemSpawnMessage = {
+        cellX: cell.x,
+        cellY: cell.y,
+        powerUpId,
+        boardEpoch: engine.boardEpoch,
+      };
+      client.send("item_spawn", msg);
+    }
+    return true;
+  }
+
+  private handleCollectedItems(player: PlayerState, items: PowerUpId[], now: number): void {
+    for (const itemId of items) {
+      if (!player.heldPowerUp) {
+        player.heldPowerUp = itemId;
+        this.emitPowerUpEvent({
+          kind: "collected",
+          powerUpId: itemId,
+          actorId: player.sessionId,
+          actorName: player.name,
+          actorColorIndex: player.colorIndex,
+        });
+      } else {
+        player.pendingPowerUp = itemId;
+        player.pendingPowerUpExpiresAt = now + this.timings.pendingOfferMs;
+        this.emitPowerUpEvent({
+          kind: "offer",
+          powerUpId: itemId,
+          actorId: player.sessionId,
+          actorName: player.name,
+          actorColorIndex: player.colorIndex,
+        });
+      }
+    }
+  }
+
+  private handleReplacePowerUp(sessionId: string, accept: boolean, _now: number): void {
+    if (this.state.phase !== "playing" || !this.state.powerUpsEnabled) return;
+    const player = this.state.players.get(sessionId);
+    const engine = this.engines.get(sessionId);
+    if (!player || !player.alive || !player.pendingPowerUp || !isPowerUpId(player.pendingPowerUp)) {
+      return;
+    }
+    const offeredId = player.pendingPowerUp;
+    player.pendingPowerUp = "";
+    player.pendingPowerUpExpiresAt = 0;
+
+    if (accept) {
+      player.heldPowerUp = offeredId;
+      if (engine) {
+        engine.score += SWAP_OFFER_ACCEPT_SCORE;
+        player.score = engine.score;
+      }
+      this.emitPowerUpEvent({
+        kind: "replaced",
+        powerUpId: offeredId,
+        actorId: player.sessionId,
+        actorName: player.name,
+        actorColorIndex: player.colorIndex,
+      });
+    } else {
+      if (engine) {
+        engine.score += SWAP_OFFER_KEEP_SCORE;
+        player.score = engine.score;
+      }
+      this.emitPowerUpEvent({
+        kind: "kept",
+        powerUpId: offeredId,
+        actorId: player.sessionId,
+        actorName: player.name,
+        actorColorIndex: player.colorIndex,
+      });
+    }
+  }
+
+  private resolvePowerUpTarget(caster: PlayerState, requestedId: string | undefined, powerUpId: PowerUpId): PlayerState | null {
+    const isValid = (p: PlayerState | undefined): p is PlayerState =>
+      Boolean(p && p.alive && p.sessionId !== caster.sessionId);
+
+    if (requestedId) {
+      const req = this.state.players.get(requestedId);
+      if (isValid(req)) return req;
+    }
+    if (this.state.attackMode === "target" && caster.targetId) {
+      const cur = this.state.players.get(caster.targetId);
+      if (isValid(cur)) return cur;
+    }
+    const aliveOpponents: PlayerState[] = [];
+    this.state.players.forEach((p) => {
+      if (p.alive && p.sessionId !== caster.sessionId) aliveOpponents.push(p);
+    });
+    if (aliveOpponents.length === 0) return null;
+
+    if (powerUpId === "swap") {
+      // Target the leader in Everyone mode
+      aliveOpponents.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (b.linesCleared !== a.linesCleared) return b.linesCleared - a.linesCleared;
+        return a.seatIndex - b.seatIndex;
+      });
+      return aliveOpponents[0];
+    }
+    return aliveOpponents[randomInt(0, aliveOpponents.length)];
+  }
+
+  private queueOverflowGarbage(caster: PlayerState, target: PlayerState, powerUpId: PowerUpId, now: number): void {
+    const engine = this.engines.get(target.sessionId);
+    if (!engine) return;
+    const cols = MAPS[this.state.mapId as MapId].cols;
+    const amp = this.getMapPowerUpParams();
+    const overflowRows = amp.overflowRows;
+    const gapCols: number[] = [];
+    for (let i = 0; i < overflowRows; i++) {
+      gapCols.push(randomInt(0, cols));
+    }
+    const entry: PendingGarbageEntry = {
+      id: `g_${++this.garbageSeq}`,
+      rows: overflowRows,
+      gapCols,
+      senderId: caster.sessionId,
+      senderName: caster.name,
+      senderColorIndex: caster.colorIndex,
+      createdAt: now,
+      readyAt: now + GARBAGE_WARNING_MS,
+    };
+    engine.queueGarbage(entry);
+    this.syncPendingGarbage(target, engine);
+    const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+    if (targetClient) {
+      const msg: GarbageIncomingMessage = { entry, serverNow: now };
+      targetClient.send("garbage_incoming", msg);
+    }
+    this.emitPowerUpEvent({
+      kind: "overflow",
+      powerUpId,
+      actorId: caster.sessionId,
+      actorName: caster.name,
+      actorColorIndex: caster.colorIndex,
+      targetId: target.sessionId,
+      targetName: target.name,
+      targetColorIndex: target.colorIndex,
+      note: `+${overflowRows} rows`,
+      amplified: amp.isUltra,
+    });
+  }
+
+  private handleUsePowerUp(sessionId: string, requestedTargetId: string | undefined, now: number): void {
+    if (this.state.phase !== "playing" || !this.state.powerUpsEnabled) return;
+    const isSolo = this.state.initialPlayerCount <= 1;
+    if (isSolo) return;
+
+    const caster = this.state.players.get(sessionId);
+    const casterEngine = this.engines.get(sessionId);
+    if (!caster || !casterEngine || !caster.alive) return;
+    if (!isPowerUpId(caster.heldPowerUp)) return;
+
+    const powerUpId = caster.heldPowerUp;
+    const def = POWERUPS[powerUpId];
+    this.pruneExpiredEffects(caster, now);
+
+    // Self power-ups
+    if (def.target === "self") {
+      caster.heldPowerUp = "";
+      if (powerUpId === "slowmo") {
+        if (this.consumeActiveEffect(caster, "surge")) {
+          this.emitPowerUpEvent({
+            kind: "cancelled",
+            powerUpId: "slowmo",
+            actorId: caster.sessionId,
+            actorName: caster.name,
+            actorColorIndex: caster.colorIndex,
+            note: "Cancelled Surge",
+          });
+        } else {
+          this.upsertActiveEffect(caster, "slowmo", now + this.getEffectDurationMs("slowmo"), caster.name);
+          this.emitPowerUpEvent({
+            kind: "used",
+            powerUpId: "slowmo",
+            actorId: caster.sessionId,
+            actorName: caster.name,
+            actorColorIndex: caster.colorIndex,
+          });
+        }
+        return;
+      }
+
+      if (powerUpId === "shield") {
+        const amp = this.getMapPowerUpParams();
+        // Clutch block #1: cancel an incoming Board Swap telegraph targeting caster
+        let cancelledSwapKey: string | null = null;
+        for (const [key, swap] of this.pendingSwaps.entries()) {
+          if (swap.targetId === caster.sessionId) {
+            cancelledSwapKey = key;
+            break;
+          }
+        }
+        if (cancelledSwapKey) {
+          const swap = this.pendingSwaps.get(cancelledSwapKey)!;
+          this.pendingSwaps.delete(cancelledSwapKey);
+          let nextSwap: PendingSwapEntry | null = null;
+          for (const remaining of this.pendingSwaps.values()) {
+            if (remaining.targetId === caster.sessionId) {
+              if (!nextSwap || remaining.execAt < nextSwap.execAt) {
+                nextSwap = remaining;
+              }
+            }
+          }
+          if (nextSwap) {
+            caster.swapTelegraphEndsAt = nextSwap.execAt;
+            caster.swapTelegraphFrom = this.state.players.get(nextSwap.casterId)?.name ?? "";
+          } else {
+            caster.swapTelegraphEndsAt = 0;
+            caster.swapTelegraphFrom = "";
+          }
+          if (amp.shieldCharges > 1) {
+            this.upsertActiveEffect(
+              caster,
+              "shield",
+              now + this.getEffectDurationMs("shield"),
+              caster.name,
+              amp.shieldCharges - 1,
+            );
+          }
+          const attacker = this.state.players.get(swap.casterId);
+          this.emitPowerUpEvent({
+            kind: "blocked",
+            powerUpId: "shield",
+            actorId: caster.sessionId,
+            actorName: caster.name,
+            actorColorIndex: caster.colorIndex,
+            targetId: attacker?.sessionId,
+            targetName: attacker?.name,
+            targetColorIndex: attacker?.colorIndex,
+            note: amp.shieldCharges > 1 ? `Blocked Swap · ${amp.shieldCharges - 1} left` : "Blocked Swap",
+            amplified: amp.isUltra,
+          });
+          return;
+        }
+
+        // Clutch block #2: cancel the most recent incoming garbage packet within 250ms grace window
+        for (let i = casterEngine.pendingGarbage.length - 1; i >= 0; i--) {
+          const entry = casterEngine.pendingGarbage[i];
+          if (now - entry.createdAt <= this.timings.shieldClutchGraceMs) {
+            casterEngine.pendingGarbage.splice(i, 1);
+            this.syncPendingGarbage(caster, casterEngine);
+            const client = this.clients.find((c) => c.sessionId === caster.sessionId);
+            if (client) this.sendBoardSync(client, casterEngine, "resync", now);
+            if (amp.shieldCharges > 1) {
+              this.upsertActiveEffect(
+                caster,
+                "shield",
+                now + this.getEffectDurationMs("shield"),
+                caster.name,
+                amp.shieldCharges - 1,
+              );
+            }
+            this.emitPowerUpEvent({
+              kind: "blocked",
+              powerUpId: "shield",
+              actorId: caster.sessionId,
+              actorName: caster.name,
+              actorColorIndex: caster.colorIndex,
+              targetId: entry.senderId,
+              targetName: entry.senderName,
+              targetColorIndex: entry.senderColorIndex,
+              note: amp.shieldCharges > 1 ? `${entry.rows} rows · ${amp.shieldCharges - 1} left` : `${entry.rows} rows`,
+              amplified: amp.isUltra,
+            });
+            return;
+          }
+        }
+
+        // Otherwise hold active Shield (1 charge normal, 2 charges on Ultra maps)
+        this.upsertActiveEffect(
+          caster,
+          "shield",
+          now + this.getEffectDurationMs("shield"),
+          caster.name,
+          amp.shieldCharges,
+        );
+        this.emitPowerUpEvent({
+          kind: "used",
+          powerUpId: "shield",
+          actorId: caster.sessionId,
+          actorName: caster.name,
+          actorColorIndex: caster.colorIndex,
+          amplified: amp.isUltra,
+        });
+        return;
+      }
+
+      if (powerUpId === "sweep") {
+        const amp = this.getMapPowerUpParams();
+        const res = casterEngine.sweepBottomRows(amp.sweepRows);
+        this.syncPlayerFromEngine(caster, casterEngine);
+        const client = this.clients.find((c) => c.sessionId === caster.sessionId);
+        if (client) this.sendBoardSync(client, casterEngine, "resync", now);
+        this.emitPowerUpEvent({
+          kind: "used",
+          powerUpId: "sweep",
+          actorId: caster.sessionId,
+          actorName: caster.name,
+          actorColorIndex: caster.colorIndex,
+          note: `-${res.sweptRows} rows`,
+          amplified: amp.isUltra,
+          sweepRows: res.sweptRows,
+        });
+        return;
+      }
+      return;
+    }
+
+    // Opponent-targeted power-ups
+    const target = this.resolvePowerUpTarget(caster, requestedTargetId, powerUpId);
+    if (!target) return;
+
+    caster.heldPowerUp = "";
+    this.pruneExpiredEffects(target, now);
+
+    // Shield blocks any sabotage or Board Swap
+    const targetShield = this.consumeShieldCharge(target);
+    if (targetShield.blocked) {
+      this.emitPowerUpEvent({
+        kind: "blocked",
+        powerUpId: "shield",
+        actorId: target.sessionId,
+        actorName: target.name,
+        actorColorIndex: target.colorIndex,
+        targetId: caster.sessionId,
+        targetName: caster.name,
+        targetColorIndex: caster.colorIndex,
+        note: targetShield.remaining > 0 ? `Blocked ${def.name} · ${targetShield.remaining} left` : `Blocked ${def.name}`,
+        amplified: this.getMapPowerUpParams().isUltra,
+      });
+      return;
+    }
+
+    if (powerUpId === "swap") {
+      const swapId = `sw_${++this.swapSeq}`;
+      const execAt = now + this.timings.swapTelegraphMs;
+      this.pendingSwaps.set(swapId, {
+        id: swapId,
+        casterId: caster.sessionId,
+        targetId: target.sessionId,
+        execAt,
+      });
+      target.swapTelegraphEndsAt = execAt;
+      target.swapTelegraphFrom = caster.name;
+      this.emitPowerUpEvent({
+        kind: "swap_telegraph",
+        powerUpId: "swap",
+        actorId: caster.sessionId,
+        actorName: caster.name,
+        actorColorIndex: caster.colorIndex,
+        targetId: target.sessionId,
+        targetName: target.name,
+        targetColorIndex: target.colorIndex,
+      });
+      return;
+    }
+
+    if (powerUpId === "surge" && this.consumeActiveEffect(target, "slowmo")) {
+      this.emitPowerUpEvent({
+        kind: "cancelled",
+        powerUpId: "surge",
+        actorId: caster.sessionId,
+        actorName: caster.name,
+        actorColorIndex: caster.colorIndex,
+        targetId: target.sessionId,
+        targetName: target.name,
+        targetColorIndex: target.colorIndex,
+        note: "Cancelled Slow-Mo",
+      });
+      return;
+    }
+
+    // Anti-stunlock: if target already has an active sabotage or immunity window, overflow to garbage rows
+    if (isSabotagePowerUp(powerUpId)) {
+      const targetMods = resolveEffectModifiers(target.activeEffects, now, this.state.mapId as MapId);
+      if (targetMods.hasActiveSabotage || now < target.debuffImmuneUntil) {
+        this.queueOverflowGarbage(caster, target, powerUpId, now);
+        return;
+      }
+      const dur = this.getEffectDurationMs(powerUpId);
+      this.upsertActiveEffect(target, powerUpId, now + dur, caster.name);
+      target.debuffImmuneUntil = now + dur + this.timings.debuffImmunityMs;
+      this.emitPowerUpEvent({
+        kind: "used",
+        powerUpId,
+        actorId: caster.sessionId,
+        actorName: caster.name,
+        actorColorIndex: caster.colorIndex,
+        targetId: target.sessionId,
+        targetName: target.name,
+        targetColorIndex: target.colorIndex,
+        amplified: this.getMapPowerUpParams().isUltra,
+      });
+    }
+  }
+
+  private cancelPendingSwapsForPlayer(sessionId: string, now: number): void {
+    for (const [key, swap] of Array.from(this.pendingSwaps.entries())) {
+      if (swap.casterId === sessionId || swap.targetId === sessionId) {
+        this.pendingSwaps.delete(key);
+        const target = this.state.players.get(swap.targetId);
+        if (target && target.swapTelegraphEndsAt > 0) {
+          target.swapTelegraphEndsAt = 0;
+          target.swapTelegraphFrom = "";
+        }
+        // Refund caster if the target died/disconnected mid-telegraph
+        if (swap.targetId === sessionId) {
+          const caster = this.state.players.get(swap.casterId);
+          if (caster && caster.alive) {
+            this.refundSwapToCaster(caster, now);
+          }
+        }
+      }
+    }
+  }
+
+  private refundSwapToCaster(caster: PlayerState, now: number): void {
+    if (!caster.heldPowerUp) {
+      caster.heldPowerUp = "swap";
+    } else {
+      caster.pendingPowerUp = "swap";
+      caster.pendingPowerUpExpiresAt = now + this.timings.pendingOfferMs;
+    }
+    this.emitPowerUpEvent({
+      kind: "swap_refunded",
+      powerUpId: "swap",
+      actorId: caster.sessionId,
+      actorName: caster.name,
+      actorColorIndex: caster.colorIndex,
+    });
+  }
+
+  private processPendingSwaps(now: number): void {
+    for (const [key, swap] of Array.from(this.pendingSwaps.entries())) {
+      if (now < swap.execAt) continue;
+      this.pendingSwaps.delete(key);
+
+      const caster = this.state.players.get(swap.casterId);
+      const target = this.state.players.get(swap.targetId);
+      if (target) {
+        target.swapTelegraphEndsAt = 0;
+        target.swapTelegraphFrom = "";
+      }
+
+      if (!caster || !caster.alive) continue;
+
+      if (!target || !target.alive || !target.connected) {
+        this.refundSwapToCaster(caster, now);
+        continue;
+      }
+
+      this.pruneExpiredEffects(target, now);
+      const swapShield = this.consumeShieldCharge(target);
+      if (swapShield.blocked) {
+        this.emitPowerUpEvent({
+          kind: "blocked",
+          powerUpId: "shield",
+          actorId: target.sessionId,
+          actorName: target.name,
+          actorColorIndex: target.colorIndex,
+          targetId: caster.sessionId,
+          targetName: caster.name,
+          targetColorIndex: caster.colorIndex,
+          note: swapShield.remaining > 0 ? `Blocked Swap · ${swapShield.remaining} left` : "Blocked Swap",
+          amplified: this.getMapPowerUpParams().isUltra,
+        });
+        continue;
+      }
+
+      const casterEngine = this.engines.get(caster.sessionId);
+      const targetEngine = this.engines.get(target.sessionId);
+      if (!casterEngine || !targetEngine) {
+        this.refundSwapToCaster(caster, now);
+        continue;
+      }
+
+      const amp = this.getMapPowerUpParams();
+      BoardEngine.swapBoards(casterEngine, targetEngine, amp.swapSafetyClearRows);
+      this.syncPlayerFromEngine(caster, casterEngine);
+      this.syncPlayerFromEngine(target, targetEngine);
+
+      const casterClient = this.clients.find((c) => c.sessionId === caster.sessionId);
+      const targetClient = this.clients.find((c) => c.sessionId === target.sessionId);
+      if (casterClient) this.sendBoardSync(casterClient, casterEngine, "resync", now);
+      if (targetClient) this.sendBoardSync(targetClient, targetEngine, "resync", now);
+
+      this.emitPowerUpEvent({
+        kind: "swap_done",
+        powerUpId: "swap",
+        actorId: caster.sessionId,
+        actorName: caster.name,
+        actorColorIndex: caster.colorIndex,
+        targetId: target.sessionId,
+        targetName: target.name,
+        targetColorIndex: target.colorIndex,
+      });
+    }
   }
 }

@@ -1,3 +1,4 @@
+import type { PowerUpId } from "./powerups.js";
 import type {
   AttackMode,
   BoardSnapshot,
@@ -21,6 +22,7 @@ export interface VoteMessage {
   difficultyId?: DifficultyId;
   attackMode?: AttackMode;
   flowMode?: FlowMode;
+  powerUps?: "on" | "off";
 }
 
 export interface FlowPickMessage {
@@ -45,6 +47,47 @@ export interface PieceLockMessage {
   lastKickIndex: number;
   hardDropDist: number;
   softDropCells: number;
+  boardEpoch?: number;
+}
+
+export interface UsePowerUpMessage {
+  targetId?: string;
+}
+
+export interface ReplacePowerUpMessage {
+  accept: boolean;
+}
+
+export interface ItemSpawnMessage {
+  cellX: number;
+  cellY: number; // totalRows coordinate (includes HIDDEN_ROWS)
+  powerUpId: PowerUpId;
+  boardEpoch: number;
+}
+
+export interface PowerUpEventMessage {
+  kind:
+    | "collected"
+    | "offer"
+    | "replaced"
+    | "kept"
+    | "used"
+    | "blocked"
+    | "cancelled"
+    | "overflow"
+    | "swap_telegraph"
+    | "swap_done"
+    | "swap_refunded";
+  powerUpId: PowerUpId;
+  actorId: string;
+  actorName: string;
+  actorColorIndex: number;
+  targetId?: string;
+  targetName?: string;
+  targetColorIndex?: number;
+  note?: string;
+  amplified?: boolean;
+  sweepRows?: number;
 }
 
 export interface SetTargetMessage {
@@ -250,6 +293,21 @@ export interface PlayerStateView {
   voiceJoined: boolean;
   voiceMuted: boolean;
   voiceSpeaking: boolean;
+  votePowerUps: string;
+  heldPowerUp: string;
+  pendingPowerUp: string;
+  pendingPowerUpExpiresAt: number;
+  debuffImmuneUntil: number;
+  swapTelegraphEndsAt: number;
+  swapTelegraphFrom: string;
+  activeEffects: Iterable<ActiveEffectView> & { forEach: (cb: (e: ActiveEffectView) => void) => void };
+}
+
+export interface ActiveEffectView {
+  id: string;
+  expiresAt: number;
+  sourceName: string;
+  charges?: number;
 }
 
 export interface PlayerMapView {
@@ -269,6 +327,7 @@ export interface RoomStateView {
   attackMode: string;
   flowMode: string;
   activeFlow: string;
+  powerUpsEnabled: boolean;
   countdownKind: string;
   flowTriggerName: string;
   flowTriggerColorIndex: number;

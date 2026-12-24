@@ -16,6 +16,7 @@ import {
   MAP_ORDER,
   MAX_SOUNDBOARD_SLOTS,
   PLAYER_COLORS,
+  POWERUPS,
   SOUNDBOARD_CLIPS,
   SOUNDBOARD_PRESETS,
   SOUNDBOARD_SLOT_KEYS,
@@ -23,6 +24,7 @@ import {
   VIDEO_PREF_RANDOM,
   formatOrdinal,
   getTouchLabelsForFlow,
+  isPowerUpId,
   normalizeRoomCode,
   sanitizeNickname,
   type AttackBannerMessage,
@@ -31,10 +33,13 @@ import {
   type DifficultyId,
   type FlowDirection,
   type FlowMode,
+  type ItemSpawnMessage,
   type MapId,
   type MatchShowcaseMessage,
   type MediaCatalog,
   type PlayerStateView,
+  type PowerUpEventMessage,
+  type PowerUpId,
   type RoomStateView,
   type SoundboardClipId,
   type SoundboardPlayMessage,
@@ -76,6 +81,23 @@ function makeIconSvg(iconId: string, cls = "ico"): SVGSVGElement {
   use.setAttribute("href", `#${iconId}`);
   svg.appendChild(use);
   return svg;
+}
+
+function makePowerUpSvg(
+  iconId: string,
+  color?: string,
+  cls = "ico ico-sm pu-svg-ico pu-glow",
+): SVGSVGElement {
+  const svg = makeIconSvg(iconId, cls);
+  if (color) {
+    svg.style.setProperty("--pu-color", color);
+  }
+  return svg;
+}
+
+function setSvgUseHref(svg: SVGSVGElement, iconId: string): void {
+  const use = svg.querySelector("use");
+  if (use) use.setAttribute("href", `#${iconId}`);
 }
 
 function makePlayerAvatar(name: string, colorIndex: number, small = false): HTMLSpanElement {
@@ -144,6 +166,9 @@ const voteDifficulties = $<HTMLElement>("vote-difficulties");
 const voteModes = $<HTMLElement>("vote-modes");
 const voteFlows = $<HTMLElement>("vote-flows");
 const voteGroupMode = $<HTMLElement>("vote-group-mode");
+const voteGroupPowerUps = $<HTMLElement>("vote-group-powerups");
+const voteStatusPowerUps = $<HTMLElement>("vote-status-powerups");
+const votePowerUpsContainer = $<HTMLElement>("vote-powerups");
 const votingGroupActions = $<HTMLElement>("voting-group-actions");
 const btnVoteKeepPrev = $<HTMLButtonElement>("btn-vote-keep-prev");
 const votingSoloActions = $<HTMLElement>("voting-solo-actions");
@@ -152,6 +177,16 @@ const btnVoteLeave = $<HTMLButtonElement>("btn-vote-leave");
 
 const matchMetaPill = $<HTMLElement>("match-meta-pill");
 const chaosTimerPill = $<HTMLElement>("chaos-timer-pill");
+const matchPowerUpBar = $<HTMLElement>("match-powerup-bar");
+const powerUpAmpBadge = $<HTMLElement>("powerup-amp-badge");
+const btnUsePowerUp = $<HTMLButtonElement>("btn-use-powerup");
+const powerUpHeldSvg = document.getElementById("powerup-held-svg") as unknown as SVGSVGElement;
+const powerUpHeldName = $<HTMLElement>("powerup-held-name");
+const powerUpOfferPill = $<HTMLElement>("powerup-offer-pill");
+const powerUpOfferLabel = $<HTMLElement>("powerup-offer-label");
+const btnOfferSwap = $<HTMLButtonElement>("btn-offer-swap");
+const btnOfferKeep = $<HTMLButtonElement>("btn-offer-keep");
+const activeEffectsStrip = $<HTMLElement>("active-effects-strip");
 const attackBanner = $<HTMLElement>("attack-banner");
 const sbFeed = $<HTMLElement>("soundboard-feed");
 const btnHomeSettings = $<HTMLButtonElement>("btn-home-settings");
@@ -174,8 +209,10 @@ const keybarItems = $<HTMLElement>("keybar-items");
 const keybarHint = $<HTMLElement>("keybar-hint");
 
 // Touch controls
+const touchOfferPill = $<HTMLButtonElement>("touch-offer-pill");
 const touchQuickTray = $<HTMLElement>("touch-quick-tray");
 const tbtnHold = $<HTMLButtonElement>("tbtn-hold");
+const tbtnPowerUp = $<HTMLButtonElement>("tbtn-powerup");
 const tbtnTarget = $<HTMLButtonElement>("tbtn-target");
 const tbtnMic = $<HTMLButtonElement>("tbtn-mic");
 const tbtnTray = $<HTMLButtonElement>("tbtn-tray");
@@ -333,6 +370,7 @@ let lastLobbySig = "";
 let lastVotingStatusSig = "";
 let lastResultsSig = "";
 let lastKeybarSig = "";
+let lastPowerUpHudSig = "";
 let lastTraySig = "";
 let trayOpen = false;
 let touchMode: TouchMode = "auto";
@@ -340,11 +378,18 @@ let game: Phaser.Game | null = null;
 let mountObserver: ResizeObserver | null = null;
 
 // Optimistic local vote selections so clicking feels instantaneous
-const localVotes: { mapId: string; difficultyId: string; attackMode: string; flowMode: string } = {
+const localVotes: {
+  mapId: string;
+  difficultyId: string;
+  attackMode: string;
+  flowMode: string;
+  powerUps: string;
+} = {
   mapId: "",
   difficultyId: "",
   attackMode: "",
   flowMode: "",
+  powerUps: "",
 };
 let localFlowPick = "";
 
@@ -500,6 +545,18 @@ const sceneInstance = new MatchScene({
   onPiecePose: (msg) => net.sendPiecePose(msg),
   onPieceLock: (msg) => net.sendPieceLock(msg),
   onSetTarget: (id) => net.sendSetTarget(id),
+  onUsePowerUp: () => {
+    const me = currentState?.players?.get(net.sessionId);
+    if (me?.heldPowerUp) {
+      net.sendUsePowerUp(currentState?.attackMode === "target" ? me.targetId : undefined);
+    }
+  },
+  onReplacePowerUp: (accept) => {
+    const me = currentState?.players?.get(net.sessionId);
+    if (me?.pendingPowerUp) {
+      net.sendReplacePowerUp(accept);
+    }
+  },
   onSoundboardKey: (slotIndex) => {
     const clipId = audio.soundboardLoadout[slotIndex];
     if (clipId !== undefined) {
@@ -757,7 +814,7 @@ function bindTapButton(btn: HTMLButtonElement, onTap: () => void): void {
   btn.addEventListener("pointerleave", clear);
 }
 
-const touchButtons = [tbtnHold, tbtnTarget, tbtnLeft, tbtnDown, tbtnRight, tbtnCcw, tbtnCw, tbtnDrop];
+const touchButtons = [tbtnHold, tbtnPowerUp, tbtnTarget, tbtnLeft, tbtnDown, tbtnRight, tbtnCcw, tbtnCw, tbtnDrop];
 function clearTouchPressedStates(): void {
   for (const btn of touchButtons) {
     btn.classList.remove("pressed");
@@ -771,7 +828,51 @@ bindTapButton(tbtnCcw, () => matchScene.triggerRotate(-1));
 bindTapButton(tbtnCw, () => matchScene.triggerRotate(1));
 bindTapButton(tbtnDrop, () => matchScene.triggerHardDrop());
 bindTapButton(tbtnHold, () => matchScene.triggerHold());
+bindTapButton(tbtnPowerUp, () => {
+  const me = currentState?.players?.get(net.sessionId);
+  if (me?.heldPowerUp) {
+    net.sendUsePowerUp(currentState?.attackMode === "target" ? me.targetId : undefined);
+  }
+});
 bindTapButton(tbtnTarget, () => matchScene.triggerCycleTarget());
+
+btnUsePowerUp.addEventListener("click", () => {
+  audio.unlock();
+  const me = currentState?.players?.get(net.sessionId);
+  if (me?.heldPowerUp) {
+    net.sendUsePowerUp(currentState?.attackMode === "target" ? me.targetId : undefined);
+  }
+  btnUsePowerUp.blur();
+});
+btnOfferSwap.addEventListener("click", () => {
+  audio.unlock();
+  net.sendReplacePowerUp(true);
+  btnOfferSwap.blur();
+});
+btnOfferKeep.addEventListener("click", () => {
+  audio.unlock();
+  net.sendReplacePowerUp(false);
+  btnOfferKeep.blur();
+});
+touchOfferPill.addEventListener("click", () => {
+  audio.unlock();
+  net.sendReplacePowerUp(true);
+  touchOfferPill.blur();
+});
+
+votePowerUpsContainer.querySelectorAll<HTMLButtonElement>(".powerup-vote-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    audio.unlock();
+    const val = btn.dataset.powerups;
+    if (val !== "on" && val !== "off") return;
+    localVotes.powerUps = val;
+    net.sendVote({ powerUps: val });
+    if (currentState?.phase === "voting") {
+      renderVoting(currentState);
+    }
+    btn.blur();
+  });
+});
 
 tbtnTray.addEventListener("click", () => {
   audio.unlock();
@@ -801,6 +902,8 @@ function syncTouchUtilityLabels(): void {
   const isSolo = Boolean(currentState?.isSoloRoom) || (currentState?.initialPlayerCount ?? 1) <= 1;
   const isTarget =
     currentState?.attackMode === "target" && (currentState?.initialPlayerCount ?? 1) > 1 && localAlive;
+  const showPowerUpBtn = !isSolo && Boolean(currentState?.powerUpsEnabled) && localAlive;
+  tbtnPowerUp.classList.toggle("hidden", !showPowerUpBtn);
   tbtnTarget.classList.toggle("hidden", !isTarget);
   tbtnMic.classList.toggle("hidden", isSolo);
   tbtnTray.textContent = localAlive ? "Sounds" : "Emotes";
@@ -1599,9 +1702,12 @@ function resetToHome(): void {
   lastVotingStatusSig = "";
   lastResultsSig = "";
   lastKeybarSig = "";
+  lastPowerUpHudSig = "";
   lastTraySig = "";
   lastVoiceUiSig = "";
   lastMatchMetaSig = "";
+  matchPowerUpBar.classList.add("hidden");
+  touchOfferPill.classList.add("hidden");
   trayOpen = false;
   touchQuickTray.classList.add("hidden");
   tbtnTray.classList.remove("active");
@@ -1704,6 +1810,30 @@ function attachNetworkHandlers() {
       }
       showSoundboardFeed(msg);
     },
+    onItemSpawn: (msg: ItemSpawnMessage) => {
+      matchScene.applyItemSpawn(msg);
+    },
+    onPowerUpEvent: (msg: PowerUpEventMessage) => {
+      showPowerUpEventBanner(msg);
+      renderPowerUpHud(true);
+      matchScene.triggerAbilityFeedback(msg);
+      const myId = net.sessionId;
+      const def = POWERUPS[msg.powerUpId];
+      if ((msg.kind === "collected" || msg.kind === "replaced") && msg.actorId === myId) {
+        audio.playSfx("sfx-clear");
+      } else if (msg.kind === "blocked") {
+        audio.playSfx("sfx-drop");
+      } else if (msg.kind === "swap_done") {
+        audio.playSfx("sfx-quad");
+      } else if (
+        msg.kind === "swap_telegraph" ||
+        (msg.kind === "used" && def?.category === "sabotage" && msg.targetId === myId)
+      ) {
+        audio.playSfx("sfx-warning");
+      } else if (msg.kind === "used" && msg.actorId === myId) {
+        audio.playSfx("sfx-rotate");
+      }
+    },
     onPlayerEliminated: () => {
       // Eliminated players automatically display the crying emote on their board; only the Winner plays a Victory Video.
     },
@@ -1772,6 +1902,242 @@ function showAttackBanner(msg: AttackBannerMessage): void {
   }, 2600);
 }
 
+function showPowerUpEventBanner(msg: PowerUpEventMessage): void {
+  const def = POWERUPS[msg.powerUpId];
+  if (!def) return;
+  const myId = net.sessionId;
+  let text = "";
+  let bg = def.color;
+  let iconId: string = def.iconId;
+  const ampPrefix = msg.amplified ? "AMP · " : "";
+
+  switch (msg.kind) {
+    case "collected":
+      if (msg.actorId !== myId) return;
+      text = `Got ${def.name}! Press E`;
+      break;
+    case "offer":
+      if (msg.actorId !== myId) return;
+      text = `${def.name} ready — Q to Swap`;
+      break;
+    case "replaced":
+      if (msg.actorId !== myId) return;
+      text = `Swapped to ${def.name} (+100)`;
+      break;
+    case "kept":
+      if (msg.actorId !== myId) return;
+      text = `Kept item (+200)`;
+      iconId = "ico-pu-shield";
+      break;
+    case "used":
+      text = msg.targetName
+        ? `${ampPrefix}${msg.actorName} used ${def.name} on ${msg.targetName}`
+        : `${ampPrefix}${msg.actorName} used ${def.name}`;
+      break;
+    case "blocked":
+      text = `${ampPrefix}${msg.actorName} blocked${msg.note ? ` (${msg.note})` : ""}`;
+      bg = "#22c55e";
+      iconId = "ico-pu-shield";
+      break;
+    case "cancelled":
+      text = `${msg.note || "Power-ups cancelled"}`;
+      bg = "#38bdf8";
+      iconId = "ico-pu-slowmo";
+      break;
+    case "overflow":
+      text = `${ampPrefix}${msg.actorName} overflowed ${msg.targetName} (${msg.note ?? "+2 rows"})`;
+      bg = "#f97316";
+      iconId = "ico-pu-surge";
+      break;
+    case "swap_telegraph":
+      text = `${msg.actorName} -> ${msg.targetName}: Board Swap in 1.5s!`;
+      bg = "#ef4444";
+      iconId = "ico-pu-swap";
+      break;
+    case "swap_done":
+      text = `${msg.actorName} swapped boards with ${msg.targetName}!`;
+      bg = "#ef4444";
+      iconId = "ico-pu-swap";
+      break;
+    case "swap_refunded":
+      if (msg.actorId !== myId) return;
+      text = `Target eliminated — Swap refunded!`;
+      iconId = "ico-pu-swap";
+      break;
+    default:
+      return;
+  }
+
+  attackBanner.innerHTML = "";
+  attackBanner.append(
+    makePowerUpSvg(iconId, "#ffffff", "ico ico-sm pu-svg-ico pu-glow"),
+    document.createTextNode(text),
+  );
+  attackBanner.style.backgroundColor = bg;
+  attackBanner.style.color = "#ffffff";
+  attackBanner.classList.add("visible");
+  if (attackBannerTimer) window.clearTimeout(attackBannerTimer);
+  attackBannerTimer = window.setTimeout(() => {
+    attackBanner.classList.remove("visible");
+  }, 2400);
+}
+
+function renderPowerUpHud(force = false): void {
+  const state = currentState;
+  const isSolo = Boolean(state?.isSoloRoom) || (state?.initialPlayerCount ?? 1) <= 1;
+  const enabled = Boolean(state && !isSolo && state.powerUpsEnabled && (state.phase === "playing" || state.phase === "countdown" || state.phase === "flow_pick"));
+  matchPowerUpBar.classList.toggle("hidden", !enabled);
+  if (!enabled || !state) {
+    if (lastPowerUpHudSig !== "off") {
+      lastPowerUpHudSig = "off";
+      matchPowerUpBar.classList.remove("has-active-buff", "has-active-debuff");
+      matchPowerUpBar.style.removeProperty("--hud-glow");
+      powerUpAmpBadge.classList.add("hidden");
+      touchOfferPill.classList.add("hidden");
+      tbtnPowerUp.classList.add("hidden");
+      requestAnimationFrame(() => syncPhaserSize());
+    }
+    return;
+  }
+
+  const isUltra = Boolean(MAPS[state.mapId as MapId]?.isUltra);
+  powerUpAmpBadge.classList.toggle("hidden", !isUltra);
+
+  const now = net.serverNow();
+  const me = state.players?.get(net.sessionId);
+  const heldId = me && isPowerUpId(me.heldPowerUp) ? me.heldPowerUp : "";
+  const pendingId = me && isPowerUpId(me.pendingPowerUp) && me.pendingPowerUpExpiresAt > now ? me.pendingPowerUp : "";
+  const pendingSec = pendingId && me ? Math.max(1, Math.ceil((me.pendingPowerUpExpiresAt - now) / 1000)) : 0;
+  const swapWarnSec = me && me.swapTelegraphEndsAt > now ? Math.max(0.1, (me.swapTelegraphEndsAt - now) / 1000) : 0;
+  const immuneSec = me && me.debuffImmuneUntil > now ? Math.ceil((me.debuffImmuneUntil - now) / 1000) : 0;
+
+  const effList: Array<{ id: PowerUpId; sec: number; charges: number }> = [];
+  let hasSabotage = false;
+  let dominantDebuffColor = "";
+  let dominantBuffColor = "";
+  if (me?.activeEffects) {
+    me.activeEffects.forEach((e) => {
+      if (e.expiresAt <= now || !isPowerUpId(e.id)) return;
+      const def = POWERUPS[e.id];
+      const charges = typeof e.charges === "number" && e.charges > 0 ? e.charges : 1;
+      if (def.category === "sabotage") {
+        hasSabotage = true;
+        if (!dominantDebuffColor) dominantDebuffColor = def.color;
+      } else if (!dominantBuffColor) {
+        dominantBuffColor = def.color;
+      }
+      effList.push({ id: e.id, sec: Math.max(1, Math.ceil((e.expiresAt - now) / 1000)), charges });
+    });
+  }
+  if (swapWarnSec > 0) {
+    dominantDebuffColor = "#ef4444";
+  }
+
+  const showTouchPu = Boolean(me?.alive);
+  const sig = `${isUltra}|${heldId}|${pendingId}:${pendingSec}|${swapWarnSec.toFixed(1)}|${hasSabotage}|${immuneSec}|${effList.map((e) => `${e.id}:${e.sec}:${e.charges}`).join(",")}|${showTouchPu}`;
+  if (!force && sig === lastPowerUpHudSig) return;
+  const wasHidden = lastPowerUpHudSig === "off" || lastPowerUpHudSig === "";
+  lastPowerUpHudSig = sig;
+
+  if (dominantDebuffColor) {
+    matchPowerUpBar.classList.add("has-active-debuff");
+    matchPowerUpBar.classList.remove("has-active-buff");
+    matchPowerUpBar.style.setProperty("--hud-glow", dominantDebuffColor);
+  } else if (dominantBuffColor) {
+    matchPowerUpBar.classList.add("has-active-buff");
+    matchPowerUpBar.classList.remove("has-active-debuff");
+    matchPowerUpBar.style.setProperty("--hud-glow", dominantBuffColor);
+  } else {
+    matchPowerUpBar.classList.remove("has-active-buff", "has-active-debuff");
+    matchPowerUpBar.style.removeProperty("--hud-glow");
+  }
+
+  if (heldId) {
+    const def = POWERUPS[heldId];
+    btnUsePowerUp.disabled = !me?.alive;
+    btnUsePowerUp.classList.add("has-item");
+    btnUsePowerUp.style.setProperty("--pu-color", def.color);
+    setSvgUseHref(powerUpHeldSvg, def.iconId);
+    powerUpHeldSvg.classList.add("pu-glow");
+    powerUpHeldName.textContent = def.name;
+    tbtnPowerUp.classList.add("has-powerup");
+    tbtnPowerUp.style.setProperty("--pu-color", def.color);
+    tbtnPowerUp.innerHTML = "";
+    tbtnPowerUp.append(
+      makePowerUpSvg(def.iconId, def.color, "ico ico-xs pu-svg-ico pu-glow"),
+      document.createTextNode(def.shortLabel),
+    );
+  } else {
+    btnUsePowerUp.disabled = true;
+    btnUsePowerUp.classList.remove("has-item");
+    btnUsePowerUp.style.removeProperty("--pu-color");
+    setSvgUseHref(powerUpHeldSvg, "ico-pu-empty");
+    powerUpHeldSvg.classList.remove("pu-glow");
+    powerUpHeldName.textContent = "No Item";
+    tbtnPowerUp.classList.remove("has-powerup");
+    tbtnPowerUp.style.removeProperty("--pu-color");
+    tbtnPowerUp.textContent = "Item";
+  }
+  tbtnPowerUp.classList.toggle("hidden", !showTouchPu);
+
+  if (pendingId) {
+    const def = POWERUPS[pendingId];
+    powerUpOfferPill.classList.remove("hidden");
+    powerUpOfferLabel.innerHTML = "";
+    powerUpOfferLabel.append(
+      makePowerUpSvg(def.iconId, def.color, "ico ico-xs pu-svg-ico pu-glow"),
+      document.createTextNode(`${def.name} (${pendingSec}s)`),
+    );
+    touchOfferPill.classList.remove("hidden");
+    touchOfferPill.innerHTML = "";
+    touchOfferPill.append(
+      makePowerUpSvg(def.iconId, def.color, "ico ico-xs pu-svg-ico pu-glow"),
+      document.createTextNode(`Swap to ${def.name}? (${pendingSec}s)`),
+    );
+  } else {
+    powerUpOfferPill.classList.add("hidden");
+    touchOfferPill.classList.add("hidden");
+  }
+
+  activeEffectsStrip.innerHTML = "";
+  if (swapWarnSec > 0 && me) {
+    const chip = document.createElement("span");
+    chip.className = "effect-chip is-swap-warn";
+    chip.style.setProperty("--pu-color", "#ef4444");
+    chip.append(
+      makePowerUpSvg("ico-pu-swap", "#ffffff", "ico ico-xs pu-svg-ico pu-glow"),
+      document.createTextNode(`SWAP ${swapWarnSec.toFixed(1)}s · Shield blocks`),
+    );
+    activeEffectsStrip.appendChild(chip);
+  }
+  for (const eff of effList) {
+    const def = POWERUPS[eff.id];
+    const chip = document.createElement("span");
+    chip.className = `effect-chip ${def.category === "defense" ? "is-buff" : "is-debuff"}`;
+    chip.style.setProperty("--pu-color", def.color);
+    const chargeSuffix = eff.id === "shield" && eff.charges > 1 ? ` ×${eff.charges}` : "";
+    chip.append(
+      makePowerUpSvg(def.iconId, def.color, "ico ico-xs pu-svg-ico pu-glow"),
+      document.createTextNode(`${def.shortLabel}${chargeSuffix} ${eff.sec}s`),
+    );
+    activeEffectsStrip.appendChild(chip);
+  }
+  if (!hasSabotage && immuneSec > 0) {
+    const chip = document.createElement("span");
+    chip.className = "effect-chip is-immune";
+    chip.style.setProperty("--pu-color", "#38bdf8");
+    chip.append(
+      makePowerUpSvg("ico-pu-immune", "#38bdf8", "ico ico-xs pu-svg-ico pu-glow"),
+      document.createTextNode(`IMMUNE ${immuneSec}s`),
+    );
+    activeEffectsStrip.appendChild(chip);
+  }
+
+  if (wasHidden) {
+    requestAnimationFrame(() => syncPhaserSize());
+  }
+}
+
 function showSoundboardFeed(msg: SoundboardPlayMessage): void {
   const color = PLAYER_COLORS[msg.senderColorIndex % PLAYER_COLORS.length];
   sbFeed.textContent = `${msg.senderName} · ${msg.clipName}`;
@@ -1791,6 +2157,7 @@ function renderForPhase(state: RoomStateView): void {
     localVotes.difficultyId = "";
     localVotes.attackMode = "";
     localVotes.flowMode = "";
+    localVotes.powerUps = "";
     lastVotingStatusSig = "";
     hasInteractedInVoting = false;
   }
@@ -1991,7 +2358,7 @@ function renderLobby(state: RoomStateView): void {
 function buildVoteGroupDom(
   container: HTMLElement,
   field: "voteMap" | "voteDifficulty" | "voteAttackMode" | "voteFlowMode",
-  options: Array<{ id: string; title: string; desc: string }>,
+  options: Array<{ id: string; title: string; desc: string; badge?: string }>,
   onPick: (id: string) => void,
 ): void {
   container.innerHTML = "";
@@ -2008,6 +2375,12 @@ function buildVoteGroupDom(
     head.className = "vote-option-head";
     const title = document.createElement("span");
     title.textContent = opt.title;
+    if (opt.badge) {
+      const b = document.createElement("span");
+      b.className = "vote-ultra-badge";
+      b.textContent = opt.badge;
+      title.appendChild(b);
+    }
 
     const meta = document.createElement("span");
     meta.className = "vote-option-meta";
@@ -2056,6 +2429,7 @@ function initVotingDom(): void {
       id,
       title: MAPS[id].label,
       desc: MAPS[id].description,
+      badge: MAPS[id].isUltra ? "AMP ×1.5" : undefined,
     })),
     (mapId) => {
       localVotes.mapId = mapId;
@@ -2334,6 +2708,7 @@ function renderVoting(state: RoomStateView): void {
   const myDiff = localVotes.difficultyId || me?.voteDifficulty || "";
   const myMode = localVotes.attackMode || me?.voteAttackMode || "";
   const myFlow = localVotes.flowMode || me?.voteFlowMode || "";
+  const myPowerUps = localVotes.powerUps || me?.votePowerUps || "";
 
   votingTitle.textContent = isSolo ? "Choose Practice Settings" : "Vote for Match Settings";
   votingSubtitle.textContent = isSolo
@@ -2341,6 +2716,34 @@ function renderVoting(state: RoomStateView): void {
     : "Click one choice in each column. Most votes wins; ties break at random.";
 
   votingSoloActions.classList.toggle("hidden", !isSolo);
+  voteGroupPowerUps.classList.toggle("hidden", isSolo);
+  if (!isSolo) {
+    voteStatusPowerUps.textContent =
+      myPowerUps === "on"
+        ? "✓ You voted On"
+        : myPowerUps === "off"
+          ? "✓ You voted Off"
+          : "Optional · defaults Off";
+    votePowerUpsContainer.querySelectorAll<HTMLButtonElement>(".powerup-vote-btn").forEach((btn) => {
+      const val = btn.dataset.powerups;
+      btn.classList.toggle("selected", myPowerUps === val);
+      const tagsEl = btn.querySelector<HTMLElement>(".pv-tags");
+      if (tagsEl) {
+        const voters = players.filter((p) => {
+          const pv = p.sessionId === net.sessionId && myPowerUps ? myPowerUps : p.votePowerUps;
+          return pv === val;
+        });
+        tagsEl.innerHTML = "";
+        for (const v of voters) {
+          const tag = document.createElement("span");
+          tag.className = "voter-tag";
+          tag.style.background = PLAYER_COLORS[v.colorIndex % PLAYER_COLORS.length];
+          tag.textContent = v.name;
+          tagsEl.appendChild(tag);
+        }
+      }
+    });
+  }
   const hasPrefilledAll = Boolean(
     me?.voteMap && me?.voteDifficulty && me?.voteAttackMode && me?.voteFlowMode,
   );
@@ -2390,7 +2793,7 @@ function renderVoting(state: RoomStateView): void {
 
 function renderMatchChrome(state: RoomStateView): void {
   const activeFlow = (state.activeFlow || "down") as FlowDirection;
-  const metaSig = `${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${activeFlow}|${state.initialPlayerCount}`;
+  const metaSig = `${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${activeFlow}|${state.initialPlayerCount}|${state.powerUpsEnabled}`;
   if (metaSig !== lastMatchMetaSig) {
     lastMatchMetaSig = metaSig;
     const mapLabel = MAPS[state.mapId as MapId]?.label ?? "Standard";
@@ -2403,10 +2806,13 @@ function renderMatchChrome(state: RoomStateView): void {
       state.flowMode === "chaos"
         ? `Chaos (${FLOW_DIRECTION_INFO[activeFlow].arrow})`
         : FLOW_DIRECTION_INFO[activeFlow].shortLabel;
-    matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}`;
+    const puSuffix = state.powerUpsEnabled && (state.initialPlayerCount ?? 1) > 1 ? " · Items" : "";
+    const ampSuffix = MAPS[state.mapId as MapId]?.isUltra ? " · AMP" : "";
+    matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}${puSuffix}${ampSuffix}`;
     syncTouchControlsForFlow(activeFlow);
   }
   syncChaosTimerPill(state);
+  renderPowerUpHud(false);
 
   const me = state.players?.get(net.sessionId);
   if (me) {
@@ -2513,7 +2919,13 @@ function renderResults(state: RoomStateView): void {
   const prevFlowLabel = FLOW_MODE_LABELS[state.flowMode as FlowMode]?.label ?? "Normal ↓";
   const chipLabels = isSolo
     ? [prevMapLabel, prevDiffLabel, prevFlowLabel]
-    : [prevMapLabel, prevDiffLabel, prevModeLabel, prevFlowLabel];
+    : [
+        prevMapLabel,
+        prevDiffLabel,
+        prevModeLabel,
+        prevFlowLabel,
+        state.powerUpsEnabled ? "Power-Ups On" : "Power-Ups Off",
+      ];
   resultsPrevSettings.innerHTML = "";
   const prevTitle = document.createElement("span");
   prevTitle.className = "setting-chip-label";
@@ -2658,6 +3070,7 @@ window.setInterval(() => {
     resultsTimer.textContent = `${Math.ceil(rem / 1000)}s`;
   } else if (currentState.phase === "playing") {
     syncChaosTimerPill(currentState);
+    renderPowerUpHud(false);
     renderBottomKeybar();
     if (trayOpen) renderTouchTray();
   }
@@ -2743,6 +3156,7 @@ btnVoteKeepPrev.addEventListener("click", () => {
     difficultyId: (me.voteDifficulty || undefined) as DifficultyId | undefined,
     attackMode: (me.voteAttackMode || undefined) as AttackMode | undefined,
     flowMode: (me.voteFlowMode || undefined) as FlowMode | undefined,
+    powerUps: me.votePowerUps === "on" || me.votePowerUps === "off" ? me.votePowerUps : undefined,
   });
   if (currentState?.phase === "voting") {
     renderVoting(currentState);

@@ -64,7 +64,7 @@ export const SOUNDBOARD_COOLDOWN_MS = 5_000;
 export const EMOTE_DURATION_MS = 3_000;
 export const RECONNECT_GRACE_MS = 30_000;
 
-export const MAP_ORDER: MapId[] = ["standard", "tall", "wide"];
+export const MAP_ORDER: MapId[] = ["standard", "tall", "wide", "ultra_tall", "ultra_wide"];
 export const MAPS: Record<MapId, MapConfig> = {
   standard: {
     id: "standard",
@@ -72,6 +72,9 @@ export const MAPS: Record<MapId, MapConfig> = {
     cols: 10,
     rows: 20,
     description: "Classic-length match (10 × 20)",
+    attackMultiplier: 1,
+    maxGarbageRisePerLock: 8,
+    abilityAmplifier: 1,
   },
   tall: {
     id: "tall",
@@ -79,6 +82,9 @@ export const MAPS: Record<MapId, MapConfig> = {
     cols: 10,
     rows: 32,
     description: "More room before topping out (10 × 32)",
+    attackMultiplier: 1,
+    maxGarbageRisePerLock: 8,
+    abilityAmplifier: 1,
   },
   wide: {
     id: "wide",
@@ -86,6 +92,31 @@ export const MAPS: Record<MapId, MapConfig> = {
     cols: 16,
     rows: 20,
     description: "Wider rows, more room to build (16 × 20)",
+    attackMultiplier: 1,
+    maxGarbageRisePerLock: 8,
+    abilityAmplifier: 1,
+  },
+  ultra_tall: {
+    id: "ultra_tall",
+    label: "Ultra Tall",
+    cols: 10,
+    rows: 44,
+    description: "Sky-high marathon · 1.5× attacks & abilities (10 × 44)",
+    isUltra: true,
+    attackMultiplier: 1.5,
+    maxGarbageRisePerLock: 12,
+    abilityAmplifier: 1.5,
+  },
+  ultra_wide: {
+    id: "ultra_wide",
+    label: "Ultra Wide",
+    cols: 22,
+    rows: 20,
+    description: "Massive arena · 1.5× attacks & abilities (22 × 20)",
+    isUltra: true,
+    attackMultiplier: 1.5,
+    maxGarbageRisePerLock: 12,
+    abilityAmplifier: 1.5,
   },
 };
 

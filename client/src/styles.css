@@ -3797,3 +3797,446 @@ body.touch-ui .match-topbar .voice-mini-wrap .ptt-btn {
     animation: none !important;
   }
 }
+
+/* =========================================================
+   POWER-UPS: VOTING BAR, MATCH HUD & TOUCH CONTROLS
+   ========================================================= */
+
+.vote-powerups-bar {
+  margin-top: 10px;
+  padding: 9px 12px;
+  background: var(--surface);
+  border: var(--border-width, 1px) solid var(--border);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vote-powerups-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vote-powerups-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.vote-powerups-options {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.powerup-vote-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.powerup-vote-btn:hover {
+  border-color: var(--option-hover-border);
+  background: var(--option-hover);
+}
+
+.powerup-vote-btn.selected {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.16);
+}
+
+body[data-theme="pop-ink"] .powerup-vote-btn.selected {
+  background: #ffcb19;
+  color: #18181b;
+  border-color: #18181b;
+  box-shadow: 2px 2px 0 #18181b;
+}
+
+.powerup-vote-btn .pv-tags {
+  display: inline-flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.match-powerup-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  min-height: 36px;
+  z-index: 4;
+}
+
+.powerup-use-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.powerup-use-btn:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.powerup-use-btn.has-item {
+  color: var(--text);
+  border-color: var(--pu-color, var(--accent));
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px var(--pu-color, var(--accent));
+}
+
+.powerup-use-btn.has-item:hover {
+  transform: translateY(-1px);
+}
+
+.pu-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.pu-name {
+  white-space: nowrap;
+}
+
+.pu-kbd {
+  font-size: 10px;
+  padding: 1px 5px;
+  min-width: 16px;
+}
+
+.powerup-offer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1.5px solid var(--gold-accent, #f2c14e);
+  background: rgba(242, 193, 78, 0.18);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pu-offer-label {
+  white-space: nowrap;
+}
+
+.pu-offer-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pu-offer-btn.is-accept {
+  border-color: var(--gold-accent, #f2c14e);
+  background: var(--gold-accent, #f2c14e);
+  color: var(--gold-on, #18181b);
+}
+
+.active-effects-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.effect-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.effect-chip.is-buff {
+  border-color: rgba(34, 197, 94, 0.65);
+  background: rgba(34, 197, 94, 0.16);
+  color: var(--ok-text);
+}
+
+.effect-chip.is-debuff {
+  border-color: rgba(244, 63, 94, 0.65);
+  background: rgba(244, 63, 94, 0.16);
+  color: var(--danger-text);
+}
+
+.effect-chip.is-swap-warn {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.24);
+  color: var(--danger-text);
+  animation: swapWarnPulse 0.45s ease-in-out infinite alternate;
+}
+
+.effect-chip.is-immune {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent-soft-text);
+}
+
+@keyframes swapWarnPulse {
+  from { opacity: 0.75; }
+  to { opacity: 1; }
+}
+
+.touch-offer-pill {
+  width: 100%;
+  margin-bottom: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--gold-accent, #f2c14e);
+  background: rgba(242, 193, 78, 0.22);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.touch-util-btn.has-powerup {
+  border-color: var(--pu-color, var(--accent));
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1px var(--pu-color, var(--accent));
+}
+
+@media (max-width: 640px) {
+  .match-powerup-bar {
+    padding: 3px 6px;
+    gap: 5px;
+    min-height: 30px;
+  }
+
+  .powerup-use-btn {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+
+  .pu-kbd {
+    display: none;
+  }
+
+  .powerup-offer-pill {
+    font-size: 10px;
+    padding: 2px 6px;
+    gap: 4px;
+  }
+
+  .vote-powerups-bar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .effect-chip.is-swap-warn {
+    animation: none !important;
+  }
+}
+
+/* =========================================================
+   GLOWING VECTOR POWER-UP ICONS & ULTRA AMP BADGES
+   ========================================================= */
+
+.pu-svg-ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--pu-color, currentColor);
+  transition: filter 0.16s ease, color 0.16s ease;
+}
+
+.pu-glow {
+  filter: drop-shadow(0 0 4px var(--pu-color, currentColor))
+          drop-shadow(0 0 9px color-mix(in srgb, var(--pu-color, currentColor) 65%, transparent));
+}
+
+.pu-amp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #fef08a;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid #f59e0b;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.45);
+  white-space: nowrap;
+}
+
+body[data-theme="skyline"] .pu-amp-badge,
+body[data-theme="pop-ink"] .pu-amp-badge,
+body[data-theme="pocket-mono"] .pu-amp-badge {
+  color: var(--gold-text);
+  background: rgba(245, 158, 11, 0.22);
+}
+
+.vote-ultra-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  color: #fef08a;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.35);
+  vertical-align: middle;
+}
+
+body[data-theme="skyline"] .vote-ultra-badge,
+body[data-theme="pop-ink"] .vote-ultra-badge,
+body[data-theme="pocket-mono"] .vote-ultra-badge {
+  color: var(--gold-text);
+}
+
+.powerup-use-btn.has-item {
+  box-shadow:
+    0 0 0 1px var(--pu-color, var(--accent)),
+    0 0 14px color-mix(in srgb, var(--pu-color, var(--accent)) 55%, transparent);
+  animation: puReadyGlow 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes puReadyGlow {
+  from {
+    box-shadow:
+      0 0 0 1px var(--pu-color, var(--accent)),
+      0 0 8px color-mix(in srgb, var(--pu-color, var(--accent)) 35%, transparent);
+  }
+  to {
+    box-shadow:
+      0 0 0 1.5px var(--pu-color, var(--accent)),
+      0 0 18px color-mix(in srgb, var(--pu-color, var(--accent)) 72%, transparent);
+  }
+}
+
+.match-powerup-bar {
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.match-powerup-bar.has-active-buff {
+  border-bottom-color: var(--hud-glow, #22c55e);
+  box-shadow: inset 0 -2px 12px color-mix(in srgb, var(--hud-glow, #22c55e) 30%, transparent);
+}
+
+.match-powerup-bar.has-active-debuff {
+  border-bottom-color: var(--hud-glow, #ef4444);
+  box-shadow: inset 0 -2px 16px color-mix(in srgb, var(--hud-glow, #ef4444) 44%, transparent);
+  animation: hudDebuffPulse 0.85s ease-in-out infinite alternate;
+}
+
+@keyframes hudDebuffPulse {
+  from {
+    box-shadow: inset 0 -2px 10px color-mix(in srgb, var(--hud-glow, #ef4444) 24%, transparent);
+  }
+  to {
+    box-shadow: inset 0 -2px 20px color-mix(in srgb, var(--hud-glow, #ef4444) 55%, transparent);
+  }
+}
+
+.effect-chip {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--pu-color, transparent) 42%, transparent);
+}
+
+.effect-chip.is-buff {
+  border-color: color-mix(in srgb, var(--pu-color, #22c55e) 75%, transparent);
+  background: color-mix(in srgb, var(--pu-color, #22c55e) 18%, transparent);
+  color: var(--text);
+}
+
+.effect-chip.is-debuff {
+  border-color: color-mix(in srgb, var(--pu-color, #f43f5e) 80%, transparent);
+  background: color-mix(in srgb, var(--pu-color, #f43f5e) 22%, transparent);
+  color: var(--text);
+}
+
+.effect-chip.is-swap-warn {
+  --pu-color: #ef4444;
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.28);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.65);
+}
+
+.effect-chip.is-immune {
+  --pu-color: #38bdf8;
+}
+
+.pu-offer-label,
+.touch-offer-pill,
+.attack-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.touch-util-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.touch-util-btn.has-powerup {
+  box-shadow:
+    0 0 0 1px var(--pu-color, var(--accent)),
+    0 0 12px color-mix(in srgb, var(--pu-color, var(--accent)) 52%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .powerup-use-btn.has-item,
+  .match-powerup-bar.has-active-debuff {
+    animation: none !important;
+  }
+}

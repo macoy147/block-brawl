@@ -197,6 +197,54 @@
           <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3"/>
           <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
         </symbol>
+        <symbol id="ico-pu-slowmo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="6" y1="3" x2="18" y2="3"/>
+          <line x1="6" y1="21" x2="18" y2="21"/>
+          <path d="M7 3v4l5 5 5-5V3"/>
+          <path d="M7 21v-4l5-5 5 5v4"/>
+        </symbol>
+        <symbol id="ico-pu-surge" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 4 14 11 14 10 22 20 10 13 10 13 2"/>
+        </symbol>
+        <symbol id="ico-pu-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <polyline points="9 12 11.2 14.2 15.5 9.8"/>
+        </symbol>
+        <symbol id="ico-pu-mirror" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="8 6 4 10 8 14"/>
+          <line x1="4" y1="10" x2="14" y2="10"/>
+          <polyline points="16 10 20 14 16 18"/>
+          <line x1="20" y1="14" x2="10" y2="14"/>
+        </symbol>
+        <symbol id="ico-pu-fog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17.94 17.94A10.1 10.1 0 0 1 12 20c-6 0-10-8-10-8a18.5 18.5 0 0 1 5.06-5.94"/>
+          <path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/>
+          <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/>
+          <line x1="2" y1="2" x2="22" y2="22"/>
+        </symbol>
+        <symbol id="ico-pu-hold_lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="11" width="16" height="10" rx="2"/>
+          <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+          <circle cx="12" cy="16" r="1" fill="currentColor" stroke="none"/>
+        </symbol>
+        <symbol id="ico-pu-sweep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9h16"/>
+          <path d="M6 14h12"/>
+          <path d="M8 19h8"/>
+          <polyline points="9 5 12 2 15 5"/>
+        </symbol>
+        <symbol id="ico-pu-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="17 2 21 6 17 10"/>
+          <path d="M3 11V9a3 3 0 0 1 3-3h15"/>
+          <polyline points="7 22 3 18 7 14"/>
+          <path d="M21 13v2a3 3 0 0 1-3 3H3"/>
+        </symbol>
+        <symbol id="ico-pu-immune" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m12 3 2.3 5.2L19.5 10l-4 3.7 1.1 5.3-4.6-2.7-4.6 2.7 1.1-5.3-4-3.7 5.2-1.8z"/>
+        </symbol>
+        <symbol id="ico-pu-empty" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 3 21 12 12 21 3 12 12 3"/>
+        </symbol>
       </defs>
     </svg>
 
@@ -276,6 +324,7 @@
             <span><kbd>↓</kbd> Soft</span>
             <span><kbd>Space</kbd> Hard</span>
             <span><kbd>C</kbd> Hold</span>
+            <span><kbd>E</kbd> Item</span>
             <span><kbd>1–0</kbd> Sound</span>
           </div>
           <div class="home-theme-section">
@@ -398,6 +447,8 @@
             <span><kbd>↓</kbd> Soft Drop</span>
             <span><kbd>Space</kbd> Hard Drop</span>
             <span><kbd>C</kbd>/<kbd>Shift</kbd> Hold</span>
+            <span><kbd>E</kbd>/<kbd>F</kbd> Power-Up</span>
+            <span><kbd>Q</kbd> Swap Item</span>
             <span><kbd>Tab</kbd> / Click Target</span>
             <span><kbd>1–9</kbd> Soundboard / Emotes</span>
             <span><kbd>V</kbd> Push-to-Talk</span>
@@ -482,6 +533,26 @@
             </div>
           </div>
 
+          <div id="vote-group-powerups" class="vote-powerups-bar">
+            <div class="vote-powerups-meta">
+              <span class="vote-powerups-title">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-sparkles"/></svg>
+                <span>Power-Ups</span>
+              </span>
+              <span id="vote-status-powerups" class="muted small-inline">Optional · defaults Off</span>
+            </div>
+            <div id="vote-powerups" class="vote-powerups-options" role="group" aria-label="Power-Ups toggle">
+              <button type="button" class="powerup-vote-btn" data-powerups="off">
+                <span class="pv-label">Off</span>
+                <span class="pv-tags"></span>
+              </button>
+              <button type="button" class="powerup-vote-btn" data-powerups="on">
+                <span class="pv-label">On</span>
+                <span class="pv-tags"></span>
+              </button>
+            </div>
+          </div>
+
           <div id="voting-group-actions" class="voting-solo-actions hidden">
             <button id="btn-vote-keep-prev" type="button" class="btn btn-primary">
               <svg class="ico" aria-hidden="true"><use href="#ico-check"/></svg>
@@ -550,6 +621,21 @@
           </div>
         </div>
 
+        <div id="match-powerup-bar" class="match-powerup-bar hidden">
+          <span id="powerup-amp-badge" class="pu-amp-badge hidden" title="Ultra map: 1.5x attacks &amp; amplified abilities">AMP ×1.5</span>
+          <button id="btn-use-powerup" type="button" class="powerup-use-btn" disabled title="Use held power-up (E or F)">
+            <svg id="powerup-held-svg" class="ico pu-svg-ico" aria-hidden="true"><use href="#ico-pu-empty"/></svg>
+            <span id="powerup-held-name" class="pu-name">No Item</span>
+            <kbd class="pu-kbd">E</kbd>
+          </button>
+          <div id="powerup-offer-pill" class="powerup-offer-pill hidden" role="status">
+            <span id="powerup-offer-label" class="pu-offer-label"></span>
+            <button id="btn-offer-swap" type="button" class="pu-offer-btn is-accept">Swap (Q)</button>
+            <button id="btn-offer-keep" type="button" class="pu-offer-btn" aria-label="Keep current item">Keep</button>
+          </div>
+          <div id="active-effects-strip" class="active-effects-strip"></div>
+        </div>
+
         <div id="phaser-mount" class="phaser-mount">
           <div id="board-video-layer" class="board-video-layer" aria-live="polite">
             <div id="showcase-control-bar" class="showcase-control-bar hidden">
@@ -569,9 +655,11 @@
         </div>
 
         <div id="touch-controls" class="touch-controls" aria-label="Touch controls">
+          <button id="touch-offer-pill" type="button" class="touch-offer-pill hidden"></button>
           <div id="touch-quick-tray" class="touch-quick-tray hidden"></div>
           <div class="touch-util-row">
             <button id="tbtn-hold" type="button" class="touch-util-btn">Hold</button>
+            <button id="tbtn-powerup" type="button" class="touch-util-btn hidden">Item</button>
             <button id="tbtn-target" type="button" class="touch-util-btn hidden">Target</button>
             <button id="tbtn-mic" type="button" class="touch-util-btn hidden">Mic</button>
             <button id="tbtn-tray" type="button" class="touch-util-btn">Sounds</button>

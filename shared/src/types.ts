@@ -1,4 +1,6 @@
-export type MapId = "standard" | "tall" | "wide";
+import type { PowerUpId } from "./powerups.js";
+
+export type MapId = "standard" | "tall" | "wide" | "ultra_tall" | "ultra_wide";
 export type DifficultyId = "easy" | "normal" | "hard";
 export type AttackMode = "everyone" | "target";
 export type FlowDirection = "down" | "up" | "right" | "left";
@@ -13,6 +15,10 @@ export interface MapConfig {
   cols: number;
   rows: number;
   description: string;
+  isUltra?: boolean;
+  attackMultiplier: number;
+  maxGarbageRisePerLock: number;
+  abilityAmplifier: number;
 }
 
 export interface DifficultyConfig {
@@ -112,6 +118,7 @@ export interface LockResult {
   alive: boolean;
   scoreDelta: number;
   overflowed: boolean;
+  collectedItems: PowerUpId[];
 }
 
 export interface BoardSnapshot {
@@ -119,7 +126,9 @@ export interface BoardSnapshot {
   difficultyId: DifficultyId;
   seed: number;
   grid: number[];
+  itemGrid: number[];
   rowSenders: string[];
+  boardEpoch: number;
   pieceIndex: number;
   active: ActivePiece | null;
   hold: PieceType | null;

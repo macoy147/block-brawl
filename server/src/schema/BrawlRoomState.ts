@@ -13,6 +13,18 @@ export const GarbagePreviewState = schema(
 
 export type GarbagePreviewState = SchemaType<typeof GarbagePreviewState>;
 
+export const ActiveEffectState = schema(
+  {
+    id: t.string().default(""),
+    expiresAt: t.number().default(0),
+    sourceName: t.string().default(""),
+    charges: t.number().default(1),
+  },
+  "ActiveEffectState",
+);
+
+export type ActiveEffectState = SchemaType<typeof ActiveEffectState>;
+
 export const PlayerState = schema(
   {
     sessionId: t.string().default(""),
@@ -31,6 +43,7 @@ export const PlayerState = schema(
     voteDifficulty: t.string().default(""),
     voteAttackMode: t.string().default(""),
     voteFlowMode: t.string().default(""),
+    votePowerUps: t.string().default(""),
     voteFlowPick: t.string().default(""),
 
     playAgainVote: t.string().default(""),
@@ -61,6 +74,14 @@ export const PlayerState = schema(
     voiceJoined: t.boolean().default(false),
     voiceMuted: t.boolean().default(true),
     voiceSpeaking: t.boolean().default(false),
+
+    heldPowerUp: t.string().default(""),
+    pendingPowerUp: t.string().default(""),
+    pendingPowerUpExpiresAt: t.number().default(0),
+    debuffImmuneUntil: t.number().default(0),
+    swapTelegraphEndsAt: t.number().default(0),
+    swapTelegraphFrom: t.string().default(""),
+    activeEffects: t.array(ActiveEffectState),
   },
   "PlayerState",
 );
@@ -80,6 +101,7 @@ export const BrawlRoomState = schema(
     attackMode: t.string().default("everyone"),
     flowMode: t.string().default("down"),
     activeFlow: t.string().default("down"),
+    powerUpsEnabled: t.boolean().default(false),
     countdownKind: t.string().default(""),
     flowTriggerName: t.string().default(""),
     flowTriggerColorIndex: t.number().default(0),

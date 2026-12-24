@@ -480,7 +480,7 @@ export function computeMatchLayout(input: LayoutInput): MatchLayout {
   // Your own board size depends ONLY on canvas height/width cap and map size — NEVER opponentCount!
   const headerReserve = 22;
   const availH = Math.max(120, canvasH - OUTER_PAD * 2 - headerReserve);
-  const maxOwnBoardW = mapCols > 12 ? 360 : 300;
+  const maxOwnBoardW = mapCols > 18 ? 396 : mapCols > 12 ? 360 : 300;
   const myCellSize = Math.max(
     6,
     Math.floor(Math.min(availH / mapRows, maxOwnBoardW / mapCols)),

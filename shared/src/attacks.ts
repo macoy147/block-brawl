@@ -101,6 +101,8 @@ export interface AttackCalculationInput {
   wasB2B: boolean;
   comboCount: number;
   isPerfectClear: boolean;
+  attackMultiplier?: number;
+  ultraSingleAttack?: boolean;
 }
 
 export interface AttackCalculationOutput {
@@ -114,7 +116,15 @@ export interface AttackCalculationOutput {
 }
 
 export function calculateAttack(input: AttackCalculationInput): AttackCalculationOutput {
-  const { clearKind, linesCleared, wasB2B, comboCount, isPerfectClear } = input;
+  const {
+    clearKind,
+    linesCleared,
+    wasB2B,
+    comboCount,
+    isPerfectClear,
+    attackMultiplier = 1,
+    ultraSingleAttack = false,
+  } = input;
   const difficult = isDifficultClear(clearKind);
 
   if (linesCleared === 0) {
@@ -133,11 +143,17 @@ export function calculateAttack(input: AttackCalculationInput): AttackCalculatio
   const isB2BApplied = difficult && wasB2B;
   const comboBonus = getComboBonus(comboCount);
   const perfectClearBonus = isPerfectClear ? 10 : 0;
-  const rawAttack =
+  let rawAttack =
     BASE_ATTACK[clearKind] +
     (isB2BApplied ? 1 : 0) +
     comboBonus +
     perfectClearBonus;
+
+  if (ultraSingleAttack && rawAttack === 0) {
+    rawAttack = 1;
+  } else if (attackMultiplier && attackMultiplier !== 1 && rawAttack > 0) {
+    rawAttack = Math.ceil(rawAttack * attackMultiplier);
+  }
 
   let scoreDelta = BASE_SCORE[clearKind];
   if (isB2BApplied) scoreDelta = Math.round(scoreDelta * 1.5);

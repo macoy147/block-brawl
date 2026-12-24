@@ -37,7 +37,7 @@ describe("computeMatchLayout", () => {
     }
   });
 
-  it("fits all 8 boards (you + 7 opponents) inside 1280x720 with zero overlap on all 3 maps", () => {
+  it("fits all 8 boards (you + 7 opponents) inside 1280x720 with zero overlap on all 5 maps", () => {
     for (const map of Object.values(MAPS)) {
       for (let oppCount = 0; oppCount <= 7; oppCount++) {
         const layout = computeMatchLayout({
@@ -75,7 +75,7 @@ describe("computeMatchLayout", () => {
     }
   });
 
-  it("fits all 3 maps and 0..7 opponents cleanly on portrait phone canvases with zero overlap", () => {
+  it("fits all 5 maps and 0..7 opponents cleanly on portrait phone canvases with zero overlap", () => {
     const viewports = [
       { w: 390, h: 480 },
       { w: 360, h: 440 },
@@ -169,7 +169,7 @@ describe("computeMatchLayout", () => {
     }
   });
 
-  it("fits all 3 horizontal maps and 0..7 opponents cleanly on portrait phone canvases", () => {
+  it("fits all 5 horizontal maps and 0..7 opponents cleanly on portrait phone canvases", () => {
     const viewports = [
       { w: 390, h: 480 },
       { w: 360, h: 440 },

@@ -2,6 +2,7 @@ import Phaser from "phaser";
 import {
   BoardEngine,
   CELL_TO_PIECE,
+  CODE_TO_POWERUP,
   DIFFICULTIES,
   FLOW_DIRECTION_INFO,
   GARBAGE_CELL_BASE,
@@ -11,6 +12,8 @@ import {
   PIECE_COLORS,
   PIECE_SHAPES,
   PLAYER_COLORS,
+  POWERUPS,
+  POWERUP_TO_CODE,
   formatOrdinal,
   getClearLabel,
   getPieceCells,
@@ -19,11 +22,14 @@ import {
   isHorizontalFlow,
   logicalToVisualCell,
   mapKeyCodeToFlowAction,
+  resolveEffectModifiers,
   rotatePieceOffsetForFlow,
   type BoardSnapshot,
   type DifficultyId,
+  type EffectModifiers,
   type FlowDirection,
   type FlowMode,
+  type ItemSpawnMessage,
   type LockResult,
   type MapId,
   type PendingGarbageEntry,
@@ -31,6 +37,8 @@ import {
   type PiecePoseMessage,
   type PieceType,
   type PlayerStateView,
+  type PowerUpEventMessage,
+  type PowerUpId,
   type RoomStateView,
   type RotationState,
 } from "@block-brawl/shared";
@@ -63,6 +71,9 @@ export interface OpponentView {
   voiceJoined: boolean;
   voiceMuted: boolean;
   voiceSpeaking: boolean;
+  statusId: PowerUpId | "";
+  hasFog: boolean;
+  swapTelegraphEndsAt: number;
 }
 
 export interface MatchSceneCallbacks {
@@ -74,6 +85,8 @@ export interface MatchSceneCallbacks {
   onPiecePose: (msg: PiecePoseMessage) => void;
   onPieceLock: (msg: PieceLockMessage) => void;
   onSetTarget: (targetId: string) => void;
+  onUsePowerUp: () => void;
+  onReplacePowerUp: (accept: boolean) => void;
   onSoundboardKey: (slotIndex: number) => void;
   onEmoteKey: (emoteId: number) => void;
   onPlaySfx: (key:
@@ -101,6 +114,15 @@ interface RowClearEffect {
   durationMs: number;
   color: number;
   isSpecial: boolean;
+}
+
+interface AbilityBurst {
+  kind: "sweep" | "swap_done" | "shield_block" | "hold_reject";
+  color: number;
+  startedAt: number;
+  durationMs: number;
+  rows?: number;
+  sessionId?: string;
 }
 
 interface DrawCellOpts {
@@ -148,6 +170,7 @@ export class MatchScene extends Phaser.Scene {
   private slideLastY = -1;
   private slideOffset = 0;
   private lastAliveReported = true;
+  private lastMirrorLateral = false;
   private textCache = new WeakMap<
     Phaser.GameObjects.Text,
     { text?: string; fontSize?: string; color?: string; bg?: string }
@@ -175,6 +198,7 @@ export class MatchScene extends Phaser.Scene {
   private clearCallout!: Phaser.GameObjects.Text;
   private clearCalloutUntil = 0;
   private rowClearEffects: RowClearEffect[] = [];
+  private abilityBursts: AbilityBurst[] = [];
   private flowBannerText!: Phaser.GameObjects.Text;
   private countdownText!: Phaser.GameObjects.Text;
   private myEmoteText!: Phaser.GameObjects.Text;
@@ -385,6 +409,7 @@ export class MatchScene extends Phaser.Scene {
     this.countdownKind = "";
     this.localEngine = null;
     this.rowClearEffects = [];
+    this.abilityBursts = [];
     this.lastCountdownShown = -1;
     this.lastPoseSentAt = 0;
     this.lastPoseSig = "";
@@ -394,6 +419,7 @@ export class MatchScene extends Phaser.Scene {
     this.usedHoldThisDrop = false;
     this.clearCalloutUntil = 0;
     this.lastAliveReported = true;
+    this.lastMirrorLateral = false;
     this.opponentHitboxes = [];
     this.lastLayout = null;
     this.lastOpponentOrder = [];
@@ -516,6 +542,70 @@ export class MatchScene extends Phaser.Scene {
     this.callbacks.onPlaySfx("sfx-warning");
   }
 
+  public applyItemSpawn(msg: ItemSpawnMessage): void {
+    if (!this.localEngine) return;
+    if (msg.boardEpoch !== this.localEngine.boardEpoch) return;
+    const code = POWERUP_TO_CODE[msg.powerUpId];
+    if (code) {
+      this.localEngine.setItemCell(msg.cellX, msg.cellY, code);
+    }
+  }
+
+  public triggerAbilityFeedback(msg: PowerUpEventMessage): void {
+    const myId = this.callbacks.getMySessionId();
+    const nowPerf = performance.now();
+    if (msg.kind === "used" && msg.powerUpId === "sweep" && msg.actorId === myId) {
+      this.abilityBursts.push({
+        kind: "sweep",
+        color: 0x14b8a6,
+        startedAt: nowPerf,
+        durationMs: 480,
+        rows: Math.max(1, msg.sweepRows ?? (msg.amplified ? 5 : 3)),
+      });
+    } else if (msg.kind === "blocked") {
+      this.abilityBursts.push({
+        kind: "shield_block",
+        color: 0x22c55e,
+        startedAt: nowPerf,
+        durationMs: 420,
+        sessionId: msg.actorId,
+      });
+    } else if (msg.kind === "swap_done") {
+      this.abilityBursts.push({
+        kind: "swap_done",
+        color: 0xef4444,
+        startedAt: nowPerf,
+        durationMs: 450,
+      });
+    }
+    if (this.abilityBursts.length > 8) {
+      this.abilityBursts.shift();
+    }
+  }
+
+  private getMyActiveModifiers(serverNow: number): EffectModifiers {
+    const state = this.callbacks.getRoomState();
+    const myId = this.callbacks.getMySessionId();
+    const me = state && myId ? state.players?.get(myId) : undefined;
+    if (!me || !me.activeEffects) {
+      return {
+        gravityMultiplier: 1,
+        mirrorLateral: false,
+        hidePreview: false,
+        fogVeilRows: 0,
+        lockHold: false,
+        hasShield: false,
+        shieldCharges: 0,
+        hasActiveSabotage: false,
+      };
+    }
+    const list: Array<{ id: string; expiresAt: number; charges?: number }> = [];
+    me.activeEffects.forEach((e) => {
+      list.push({ id: e.id, expiresAt: e.expiresAt, charges: e.charges });
+    });
+    return resolveEffectModifiers(list, serverNow, this.mapId);
+  }
+
   public resetHeldKeys(): void {
     this.heldNegLateral = false;
     this.heldPosLateral = false;
@@ -526,28 +616,30 @@ export class MatchScene extends Phaser.Scene {
   }
 
   private setCanonicalLateral(dir: -1 | 1, down: boolean): void {
+    const mods = this.getMyActiveModifiers(this.callbacks.getServerNow());
+    const effDir: -1 | 1 = mods.mirrorLateral ? (dir === -1 ? 1 : -1) : dir;
     if (this.phase !== "playing" || !this.localEngine?.alive || !this.localEngine.active) {
-      if (dir === -1) this.heldNegLateral = false;
+      if (effDir === -1) this.heldNegLateral = false;
       else this.heldPosLateral = false;
-      if (!down && this.moveDir === dir) {
-        this.moveDir = dir === -1 ? (this.heldPosLateral ? 1 : 0) : (this.heldNegLateral ? -1 : 0);
+      if (!down && this.moveDir === effDir) {
+        this.moveDir = effDir === -1 ? (this.heldPosLateral ? 1 : 0) : (this.heldNegLateral ? -1 : 0);
       }
       return;
     }
     if (down) {
-      const already = dir === -1 ? this.heldNegLateral : this.heldPosLateral;
+      const already = effDir === -1 ? this.heldNegLateral : this.heldPosLateral;
       if (!already) {
-        if (dir === -1) this.heldNegLateral = true;
+        if (effDir === -1) this.heldNegLateral = true;
         else this.heldPosLateral = true;
-        this.moveDir = dir;
+        this.moveDir = effDir;
         this.dasTimer = 0;
         this.arrTimer = 0;
-        if (this.localEngine.move(dir, 0)) this.callbacks.onPlaySfx("sfx-move");
+        if (this.localEngine.move(effDir, 0)) this.callbacks.onPlaySfx("sfx-move");
       }
     } else {
-      if (dir === -1) this.heldNegLateral = false;
+      if (effDir === -1) this.heldNegLateral = false;
       else this.heldPosLateral = false;
-      this.moveDir = dir === -1 ? (this.heldPosLateral ? 1 : 0) : (this.heldNegLateral ? -1 : 0);
+      this.moveDir = effDir === -1 ? (this.heldPosLateral ? 1 : 0) : (this.heldNegLateral ? -1 : 0);
       this.dasTimer = 0;
       this.arrTimer = 0;
     }
@@ -574,7 +666,17 @@ export class MatchScene extends Phaser.Scene {
 
   public triggerHold(): void {
     if (this.phase !== "playing" || !this.localEngine?.alive || !this.localEngine.active) return;
-    if (this.localEngine.holdPiece()) {
+    const mods = this.getMyActiveModifiers(this.callbacks.getServerNow());
+    if (mods.lockHold) {
+      this.abilityBursts.push({
+        kind: "hold_reject",
+        color: 0xf97316,
+        startedAt: performance.now(),
+        durationMs: 260,
+      });
+      return;
+    }
+    if (this.localEngine.holdPiece(mods.lockHold)) {
       this.usedHoldThisDrop = true;
       this.slidePieceIndex = -1;
       this.slideLastY = -1;
@@ -627,6 +729,22 @@ export class MatchScene extends Phaser.Scene {
       return;
     }
 
+    // Power-up activation (E / F) and 2nd-item Swap Offer accept (Q)
+    if (e.code === "KeyE" || e.code === "KeyF") {
+      e.preventDefault();
+      if (!e.repeat && this.localEngine?.alive) {
+        this.callbacks.onUsePowerUp();
+      }
+      return;
+    }
+    if (e.code === "KeyQ") {
+      e.preventDefault();
+      if (!e.repeat && this.localEngine?.alive) {
+        this.callbacks.onReplacePowerUp(true);
+      }
+      return;
+    }
+
     // Target cycling in Target mode
     if (e.code === "Tab" && this.attackMode === "target") {
       e.preventDefault();
@@ -665,8 +783,18 @@ export class MatchScene extends Phaser.Scene {
           this.callbacks.onPlaySfx("sfx-rotate");
         }
         break;
-      case "hold":
-        if (!e.repeat && this.localEngine.holdPiece()) {
+      case "hold": {
+        const mods = this.getMyActiveModifiers(this.callbacks.getServerNow());
+        if (!e.repeat && mods.lockHold) {
+          this.abilityBursts.push({
+            kind: "hold_reject",
+            color: 0xf97316,
+            startedAt: performance.now(),
+            durationMs: 260,
+          });
+          break;
+        }
+        if (!e.repeat && !mods.lockHold && this.localEngine.holdPiece(mods.lockHold)) {
           this.usedHoldThisDrop = true;
           this.slidePieceIndex = -1;
           this.slideLastY = -1;
@@ -674,6 +802,7 @@ export class MatchScene extends Phaser.Scene {
           this.callbacks.onPlaySfx("sfx-rotate");
         }
         break;
+      }
       case "hard-drop":
         if (!e.repeat) {
           this.performHardDrop();
@@ -726,6 +855,7 @@ export class MatchScene extends Phaser.Scene {
     const lastActionWasRotation = dropDist === 0 ? engine.active.lastActionWasRotation : false;
     const lastKickIndex = dropDist === 0 ? engine.active.lastKickIndex : -1;
     const softDropCells = engine.active.softDropCells;
+    const boardEpoch = engine.boardEpoch;
 
     const res = engine.hardDrop(this.callbacks.getServerNow(), this.isSolo);
     this.usedHoldThisDrop = false;
@@ -746,6 +876,7 @@ export class MatchScene extends Phaser.Scene {
       lastKickIndex,
       hardDropDist: dropDist,
       softDropCells,
+      boardEpoch,
     });
 
     if (res) this.handleLockFeedback(res);
@@ -819,6 +950,30 @@ export class MatchScene extends Phaser.Scene {
           });
         });
       }
+      const now = this.callbacks.getServerNow();
+      let statusId: PowerUpId | "" = "";
+      let hasFog = false;
+      if (p.alive) {
+        if (p.swapTelegraphEndsAt > now) {
+          statusId = "swap";
+        }
+        if (p.activeEffects) {
+          let fallbackId: PowerUpId | "" = "";
+          p.activeEffects.forEach((eff) => {
+            if (eff.expiresAt <= now) return;
+            const pid = eff.id as PowerUpId;
+            const def = POWERUPS[pid];
+            if (!def) return;
+            if (pid === "fog") hasFog = true;
+            if (!statusId && def.category === "sabotage") {
+              statusId = pid;
+            } else if (!fallbackId) {
+              fallbackId = pid;
+            }
+          });
+          if (!statusId) statusId = fallbackId;
+        }
+      }
       list.push({
         sessionId: sid,
         name: p.name,
@@ -839,6 +994,9 @@ export class MatchScene extends Phaser.Scene {
         voiceJoined: Boolean(p.voiceJoined),
         voiceMuted: Boolean(p.voiceMuted),
         voiceSpeaking: Boolean(p.voiceSpeaking),
+        statusId,
+        hasFog,
+        swapTelegraphEndsAt: p.swapTelegraphEndsAt,
       });
     });
     list.sort((a, b) => a.seatIndex - b.seatIndex);
@@ -866,6 +1024,12 @@ export class MatchScene extends Phaser.Scene {
 
     // Update local engine smoothly with zero input latency
     if (this.phase === "playing" && this.localEngine && this.localEngine.alive && this.localEngine.active) {
+      const mods = this.getMyActiveModifiers(serverNow);
+      if (mods.mirrorLateral !== this.lastMirrorLateral) {
+        this.lastMirrorLateral = mods.mirrorLateral;
+        this.resetHeldKeys();
+      }
+
       // DAS / ARR lateral repeat
       if (this.moveDir !== 0) {
         this.dasTimer += dt;
@@ -892,8 +1056,15 @@ export class MatchScene extends Phaser.Scene {
       const preWasRot = pre.lastActionWasRotation;
       const preKick = pre.lastKickIndex;
       const preSoft = pre.softDropCells;
+      const preEpoch = this.localEngine.boardEpoch;
 
-      const step = this.localEngine.tick(dt, serverNow, this.isSolo, this.heldSoftDrop);
+      const step = this.localEngine.tick(
+        dt,
+        serverNow,
+        this.isSolo,
+        this.heldSoftDrop,
+        mods.gravityMultiplier,
+      );
       if (step.locked) {
         const usedHold = this.usedHoldThisDrop;
         this.usedHoldThisDrop = false;
@@ -909,6 +1080,7 @@ export class MatchScene extends Phaser.Scene {
           lastKickIndex: preKick,
           hardDropDist: 0,
           softDropCells: preSoft,
+          boardEpoch: preEpoch,
         });
         this.handleLockFeedback(step.locked);
       } else if (this.localEngine.active) {
@@ -1126,6 +1298,7 @@ export class MatchScene extends Phaser.Scene {
         }
       }
 
+      let shownRightTag = false;
       if (!layout.isCompact || slot.header.w >= 82) {
         if (isMyTarget) {
           this.syncText(this.oppTagTexts[i], {
@@ -1134,6 +1307,7 @@ export class MatchScene extends Phaser.Scene {
           })
             .setPosition(slot.header.x + slot.header.w, slot.header.y + 1)
             .setVisible(true);
+          shownRightTag = true;
         } else if (isTargetingMe) {
           this.syncText(this.oppTagTexts[i], {
             text: "YOU",
@@ -1141,6 +1315,27 @@ export class MatchScene extends Phaser.Scene {
           })
             .setPosition(slot.header.x + slot.header.w, slot.header.y + 1)
             .setVisible(true);
+          shownRightTag = true;
+        }
+      }
+      if (opp.statusId) {
+        const puColor = hexToInt(POWERUPS[opp.statusId].color);
+        const pillSize = layout.isCompact ? 11 : 14;
+        const rightEdge = shownRightTag
+          ? slot.header.x + slot.header.w - this.oppTagTexts[i].width - 5
+          : slot.header.x + slot.header.w;
+        const minRoomX = this.oppNameTexts[i].x + this.oppNameTexts[i].width + (opp.voiceJoined ? 14 : 4);
+        if (!shownRightTag || rightEdge - pillSize >= minRoomX) {
+          const pcx = rightEdge - pillSize / 2;
+          const pcy = slot.header.y + (layout.isCompact ? 5.5 : 6.5);
+          const pulse = 0.65 + Math.sin(performance.now() * 0.01) * 0.3;
+          g.fillStyle(puColor, 0.25 * pulse);
+          g.fillCircle(pcx, pcy, pillSize * 0.72);
+          g.fillStyle(0x0b0f19, 0.78);
+          g.fillCircle(pcx, pcy, pillSize * 0.5);
+          g.lineStyle(1.2, puColor, 0.95);
+          g.strokeCircle(pcx, pcy, pillSize * 0.5);
+          this.drawPowerUpIcon(opp.statusId, pcx, pcy, pillSize * 0.62, puColor, 1);
         }
       }
 
@@ -1203,11 +1398,32 @@ export class MatchScene extends Phaser.Scene {
         }
       }
 
-      // Board outline & subtle landing-wall accent
+      // Opponent fog mist veil
+      if (opp.alive && opp.hasFog) {
+        const veilH = Math.min(b.h, cs * 4);
+        g.fillStyle(0x2e1065, 0.42);
+        if (flow === "up") {
+          g.fillRect(b.x, b.y, b.w, veilH);
+        } else if (flow === "right") {
+          g.fillRect(b.x + b.w - veilH, b.y, veilH, b.h);
+        } else if (flow === "left") {
+          g.fillRect(b.x, b.y, veilH, b.h);
+        } else {
+          g.fillRect(b.x, b.y + b.h - veilH, b.w, veilH);
+        }
+      }
+
+      // Board outline & subtle landing-wall accent + active ability aura
       g.lineStyle(1, tc.borderColor, 1);
       g.strokeRect(b.x, b.y, b.w, b.h);
       if (flow !== "down" || this.flowMode === "chaos") {
         this.drawLandingEdgeAccent(b, flow, landingColor, 1, 0.85);
+      }
+      if (opp.alive && opp.statusId) {
+        const auraColor = hexToInt(POWERUPS[opp.statusId].color);
+        const speed = opp.swapTelegraphEndsAt > serverNow ? 0.018 : 0.008;
+        const aPulse = 0.55 + Math.sin(performance.now() * speed) * 0.35;
+        this.drawGlowRect(b, auraColor, opp.swapTelegraphEndsAt > serverNow ? 2.2 : 1.5, aPulse);
       }
 
       // Eliminated / Disconnected overlay
@@ -1625,6 +1841,7 @@ export class MatchScene extends Phaser.Scene {
     const b = layout.myBoard;
     const cs = layout.myCellSize;
     const calloutShowing = performance.now() < this.clearCalloutUntil;
+    const myMods = this.getMyActiveModifiers(serverNow);
 
     const showFlowBadge = !calloutShowing && (this.flowMode === "chaos" || flow !== "down");
     // My header above board
@@ -1681,10 +1898,29 @@ export class MatchScene extends Phaser.Scene {
       g.strokeRoundedRect(rect.x, rect.y, rect.w, rect.h, boxRadius);
     };
 
-    // HOLD box
+    // HOLD box (+ Hold Lock glowing bars & padlock vector icon)
     drawSideBox(layout.myHold);
+    const nowPerfFx = performance.now();
+    const hasHoldRejectBurst = this.abilityBursts.some(
+      (ab) => ab.kind === "hold_reject" && nowPerfFx - ab.startedAt < ab.durationMs,
+    );
+    if (myMods.lockHold) {
+      const lockPulse = 0.65 + Math.sin(nowPerfFx * 0.012) * 0.3;
+      this.drawGlowRect(
+        layout.myHold,
+        hasHoldRejectBurst ? 0xffffff : 0xf97316,
+        2,
+        hasHoldRejectBurst ? 1 : lockPulse,
+      );
+      // Subtle diagonal lock bars inside Hold box
+      g.lineStyle(1.5, 0xf97316, hasHoldRejectBurst ? 0.55 : 0.25);
+      const hr = layout.myHold;
+      g.lineBetween(hr.x + 6, hr.y + hr.h - 6, hr.x + hr.w - 6, hr.y + 18);
+      g.lineBetween(hr.x + 6, hr.y + hr.h - 18, hr.x + hr.w - 18, hr.y + 18);
+    }
     this.syncText(this.holdLabel, {
-      color: tc.textMuted,
+      color: myMods.lockHold ? "#f97316" : tc.textMuted,
+      text: myMods.lockHold ? "LOCK" : "HOLD",
       fontSize: layout.isCompact ? "9px" : "10px",
     })
       .setPosition(layout.myHold.x + (layout.isCompact ? 5 : 8), layout.myHold.y + (layout.isCompact ? 4 : 6))
@@ -1698,9 +1934,17 @@ export class MatchScene extends Phaser.Scene {
         layout.myHold.x + layout.myHold.w / 2,
         layout.myHold.y + layout.myHold.h / 2 + (layout.isCompact ? 6 : 7),
         holdMini,
-        engine.canHold ? 1 : 0.35,
+        engine.canHold && !myMods.lockHold ? 1 : 0.26,
         flow,
       );
+    }
+    if (myMods.lockHold) {
+      const hcx = layout.myHold.x + layout.myHold.w / 2;
+      const hcy = layout.myHold.y + layout.myHold.h / 2 + 5;
+      const iconSz = Math.max(16, Math.min(28, layout.myHold.w * 0.42));
+      g.fillStyle(0xf97316, hasHoldRejectBurst ? 0.42 : 0.22);
+      g.fillCircle(hcx, hcy, iconSz * 0.65);
+      this.drawPowerUpIcon("hold_lock", hcx, hcy, iconSz, hasHoldRejectBurst ? 0xffffff : 0xfb923c, 1);
     }
 
     // Compact stats box
@@ -1734,12 +1978,13 @@ export class MatchScene extends Phaser.Scene {
     // NEXT box (vertical stack on vertical flows, horizontal strip on sideways flows)
     drawSideBox(layout.myNext);
     this.syncText(this.nextLabel, {
-      color: tc.textMuted,
+      color: myMods.hidePreview ? "#a855f7" : tc.textMuted,
+      text: myMods.hidePreview ? "FOG" : "NEXT",
       fontSize: layout.isCompact ? "9px" : "10px",
     })
       .setPosition(layout.myNext.x + (layout.isCompact ? 5 : 8), layout.myNext.y + (layout.isCompact ? 4 : 6))
       .setVisible(true);
-    if (engine) {
+    if (engine && !myMods.hidePreview) {
       const nextPieces = engine.peekNext(nextCount);
       if (layout.isHorizontal) {
         const innerPadX = 6;
@@ -1781,10 +2026,49 @@ export class MatchScene extends Phaser.Scene {
           );
         }
       }
+    } else if (myMods.hidePreview) {
+      const nr = layout.myNext;
+      const fogPulse = 0.65 + Math.sin(nowPerfFx * 0.009) * 0.3;
+      g.fillStyle(0x1e1038, 0.82);
+      g.fillRoundedRect(
+        nr.x + 2,
+        nr.y + 18,
+        Math.max(4, nr.w - 4),
+        Math.max(4, nr.h - 20),
+        Math.max(2, boxRadius - 2),
+      );
+      this.drawGlowRect(nr, 0xa855f7, 1.8, fogPulse);
+      const ncx = nr.x + nr.w / 2;
+      const ncy = nr.y + 18 + Math.max(10, (nr.h - 20) / 2);
+      const iconSz = Math.max(16, Math.min(28, Math.min(nr.w, nr.h - 20) * 0.52));
+      g.fillStyle(0xa855f7, 0.24 * fogPulse);
+      g.fillCircle(ncx, ncy, iconSz * 0.72);
+      this.drawPowerUpIcon("fog", ncx, ncy, iconSz, 0xd8b4fe, 0.96);
     }
 
-    // Warning bar
+    // Warning bar (+ radiant Shield barrier & charge pips)
     this.renderWarningBar(layout.myWarningBar, engine?.pendingGarbage ?? [], mapRows, serverNow, flow);
+    if (myMods.hasShield) {
+      const pulse = 0.6 + Math.sin(nowPerfFx * 0.01) * 0.35;
+      this.drawGlowRect(layout.myWarningBar, 0x22c55e, 2.2, pulse);
+      // Charge pips (1 normal, 2 on Ultra maps)
+      const pipCount = Math.min(3, Math.max(1, myMods.shieldCharges));
+      for (let p = 0; p < pipCount; p++) {
+        const pipR = layout.isCompact ? 3 : 4;
+        const px = layout.isHorizontal
+          ? layout.myWarningBar.x + 8 + p * (pipR * 2 + 4)
+          : layout.myWarningBar.x + layout.myWarningBar.w / 2;
+        const py = layout.isHorizontal
+          ? layout.myWarningBar.y + layout.myWarningBar.h / 2
+          : layout.myWarningBar.y + 8 + p * (pipR * 2 + 4);
+        g.fillStyle(0x4ade80, 0.35 * pulse);
+        g.fillCircle(px, py, pipR + 2.5);
+        g.fillStyle(0x22c55e, 1);
+        g.fillCircle(px, py, pipR);
+        g.fillStyle(0xffffff, 0.9);
+        g.fillCircle(px, py, Math.max(1, pipR * 0.42));
+      }
+    }
 
     // Board offset shadow for bold ink themes
     if (this.theme.blockStyle === "pop-ink") {
@@ -1831,6 +2115,53 @@ export class MatchScene extends Phaser.Scene {
         }
       }
 
+      // Glowing item blocks on own board only (multi-layer bloom + procedural vector icon)
+      const itemPulse = 0.62 + (Math.sin(nowPerfFx * 0.0085) + 1) * 0.19;
+      for (let visR = 0; visR < engine.visibleRows; visR++) {
+        const gridR = visR + HIDDEN_ROWS;
+        for (let c = 0; c < engine.cols; c++) {
+          const itemCode = engine.itemGrid[gridR * engine.cols + c];
+          if (itemCode === 0) continue;
+          const puId = CODE_TO_POWERUP[itemCode];
+          const def = puId ? POWERUPS[puId] : undefined;
+          if (!def || !puId) continue;
+          const { vc, vr } = logicalToVisualCell(c, visR, mapCols, mapRows, flow);
+          const ix = b.x + vc * cs;
+          const iy = b.y + vr * cs;
+          const puColor = hexToInt(def.color);
+          const alphaScale = engine.alive ? 1 : 0.4;
+
+          // Concentric outer glow bloom
+          g.fillStyle(puColor, 0.16 * itemPulse * alphaScale);
+          g.fillRoundedRect(ix - 4, iy - 4, cs + 8, cs + 8, 5);
+          g.fillStyle(puColor, 0.28 * itemPulse * alphaScale);
+          g.fillRoundedRect(ix - 2, iy - 2, cs + 4, cs + 4, 3);
+          // Rich tinted core
+          g.fillStyle(mixColor(puColor, 0x0b0f19, 0.35), 0.92 * alphaScale);
+          g.fillRect(ix + 1, iy + 1, Math.max(1, cs - 2), Math.max(1, cs - 2));
+          // Crisp specular inner highlight & white outline
+          g.lineStyle(1.8, 0xffffff, (0.72 + itemPulse * 0.28) * alphaScale);
+          g.strokeRect(ix + 1, iy + 1, Math.max(1, cs - 2), Math.max(1, cs - 2));
+          if (cs >= 11) {
+            // Animated corner ticks
+            const tick = Math.max(2, Math.round(cs * 0.18));
+            g.lineStyle(1.5, puColor, alphaScale);
+            g.lineBetween(ix - 2, iy - 2, ix - 2 + tick, iy - 2);
+            g.lineBetween(ix - 2, iy - 2, ix - 2, iy - 2 + tick);
+            g.lineBetween(ix + cs + 2, iy + cs + 2, ix + cs + 2 - tick, iy + cs + 2);
+            g.lineBetween(ix + cs + 2, iy + cs + 2, ix + cs + 2, iy + cs + 2 - tick);
+            this.drawPowerUpIcon(
+              puId,
+              ix + cs / 2,
+              iy + cs / 2,
+              Math.max(8, cs * 0.62),
+              0xffffff,
+              alphaScale,
+            );
+          }
+        }
+      }
+
       // Sender name tags on contiguous garbage bands
       let tagIdx = 0;
       let visR = 0;
@@ -1862,31 +2193,41 @@ export class MatchScene extends Phaser.Scene {
         visR = endR + 1;
       }
 
-      // Ghost (landing preview)
+      // Ghost (landing preview — hidden under Blindfold / Fog)
       if (engine.alive && engine.active) {
-        const gy = engine.getGhostY();
-        const ghostCells = getPieceCells(engine.active.type, engine.active.x, gy, engine.active.rot);
-        const color = hexToInt(tc.pieces[engine.active.type]);
-        g.fillStyle(color, this.theme.isLight ? 0.14 : 0.16);
-        g.lineStyle(1, color, this.theme.isLight ? 0.65 : 0.55);
-        for (const [cx, cy] of ghostCells) {
-          const visY = cy - HIDDEN_ROWS;
-          if (visY < 0 || visY >= engine.visibleRows) continue;
-          const { vc, vr } = logicalToVisualCell(cx, visY, mapCols, mapRows, flow);
-          g.fillRect(b.x + vc * cs + 1, b.y + vr * cs + 1, cs - 1, cs - 1);
-          g.strokeRect(b.x + vc * cs + 1.5, b.y + vr * cs + 1.5, cs - 2, cs - 2);
+        if (!myMods.hidePreview) {
+          const gy = engine.getGhostY();
+          const ghostCells = getPieceCells(engine.active.type, engine.active.x, gy, engine.active.rot);
+          const color = hexToInt(tc.pieces[engine.active.type]);
+          g.fillStyle(color, this.theme.isLight ? 0.14 : 0.16);
+          g.lineStyle(1, color, this.theme.isLight ? 0.65 : 0.55);
+          for (const [cx, cy] of ghostCells) {
+            const visY = cy - HIDDEN_ROWS;
+            if (visY < 0 || visY >= engine.visibleRows) continue;
+            const { vc, vr } = logicalToVisualCell(cx, visY, mapCols, mapRows, flow);
+            g.fillRect(b.x + vc * cs + 1, b.y + vr * cs + 1, cs - 1, cs - 1);
+            g.strokeRect(b.x + vc * cs + 1.5, b.y + vr * cs + 1.5, cs - 2, cs - 2);
+          }
         }
+        const color = hexToInt(tc.pieces[engine.active.type]);
 
         // Active piece (+ Pop Ink flat rounded pill speed-trail behind it + smooth sub-cell glide)
         const activeCells = getPieceCells(engine.active.type, engine.active.x, engine.active.y, engine.active.rot);
         this.drawPopInkTrail(b, cs, activeCells, color, mapCols, engine.visibleRows, flow);
         const glide = engine.isGrounded() ? 0 : this.slideOffset;
+        const hasSurgeFx = myMods.gravityMultiplier > 1;
         for (const [cx, cy] of activeCells) {
           const visY = cy - HIDDEN_ROWS;
           if (visY < 0 || visY >= engine.visibleRows) continue;
           const glidedY = Math.max(0, visY - glide);
           const { vc, vr } = logicalToVisualCell(cx, glidedY, mapCols, mapRows, flow);
-          this.drawStyledCell(b.x + vc * cs, b.y + vr * cs, cs, color, 1, {
+          const px = b.x + vc * cs;
+          const py = b.y + vr * cs;
+          if (hasSurgeFx) {
+            g.fillStyle(0xf59e0b, 0.24);
+            g.fillRect(px - 2, py - 2, cs + 4, cs + 4);
+          }
+          this.drawStyledCell(px, py, cs, color, 1, {
             isPiece: true,
           });
         }
@@ -1981,11 +2322,145 @@ export class MatchScene extends Phaser.Scene {
         }
       }
 
-      // Board outline + landing edge indicator + subtle brief accent pulse on special clears
+      // Drifting layered Blindfold / Fog veil (4 rows normal, 6–8 rows on Ultra maps)
+      if (myMods.hidePreview && engine.alive) {
+        const veilRows = Math.min(myMods.fogVeilRows || 4, engine.visibleRows);
+        const veilPx = veilRows * cs;
+        const drift = Math.sin(nowPerfFx * 0.004) * 3;
+        const drawVeilBand = (vx: number, vy: number, vw: number, vh: number, alpha: number) => {
+          g.fillStyle(0x2e1065, alpha);
+          g.fillRect(vx, vy, vw, vh);
+        };
+        if (flow === "up") {
+          drawVeilBand(b.x, b.y, b.w, veilPx, 0.56);
+          drawVeilBand(b.x, b.y, b.w, veilPx * 0.65, 0.34);
+          g.lineStyle(2, 0xa855f7, 0.72);
+          g.lineBetween(b.x, b.y + veilPx + drift, b.x + b.w, b.y + veilPx - drift);
+        } else if (flow === "right") {
+          drawVeilBand(b.x + b.w - veilPx, b.y, veilPx, b.h, 0.56);
+          drawVeilBand(b.x + b.w - veilPx * 0.65, b.y, veilPx * 0.65, b.h, 0.34);
+          g.lineStyle(2, 0xa855f7, 0.72);
+          g.lineBetween(b.x + b.w - veilPx + drift, b.y, b.x + b.w - veilPx - drift, b.y + b.h);
+        } else if (flow === "left") {
+          drawVeilBand(b.x, b.y, veilPx, b.h, 0.56);
+          drawVeilBand(b.x, b.y, veilPx * 0.65, b.h, 0.34);
+          g.lineStyle(2, 0xa855f7, 0.72);
+          g.lineBetween(b.x + veilPx + drift, b.y, b.x + veilPx - drift, b.y + b.h);
+        } else {
+          drawVeilBand(b.x, b.y + b.h - veilPx, b.w, veilPx, 0.56);
+          drawVeilBand(b.x, b.y + b.h - veilPx * 0.65, b.w, veilPx * 0.65, 0.34);
+          g.lineStyle(2, 0xa855f7, 0.72);
+          g.lineBetween(b.x, b.y + b.h - veilPx + drift, b.x + b.w, b.y + b.h - veilPx - drift);
+        }
+      }
+
+      // Active ability ambient in-board motion cues
+      if (engine.alive) {
+        if (myMods.gravityMultiplier < 1) {
+          // Slow-Mo cyan time-dilation scanlines drifting gently downward
+          const step = Math.max(24, Math.floor(b.h / 7));
+          const offset = (nowPerfFx * 0.018) % step;
+          g.lineStyle(1, 0x38bdf8, 0.16);
+          for (let ly = b.y + offset; ly < b.y + b.h; ly += step) {
+            g.lineBetween(b.x + 2, ly, b.x + b.w - 2, ly);
+          }
+        } else if (myMods.gravityMultiplier > 1) {
+          // Speed Surge electric vertical streaks along inner walls
+          const speedOffset = (nowPerfFx * 0.24) % 36;
+          g.lineStyle(2, 0xf59e0b, 0.38);
+          for (let sy = b.y + speedOffset - 18; sy < b.y + b.h; sy += 36) {
+            const y1 = Math.max(b.y + 1, sy);
+            const y2 = Math.min(b.y + b.h - 1, sy + 14);
+            if (y2 > y1) {
+              g.lineBetween(b.x + 3, y1, b.x + 3, y2);
+              g.lineBetween(b.x + b.w - 3, y1, b.x + b.w - 3, y2);
+            }
+          }
+        }
+
+        if (myMods.mirrorLateral) {
+          // Opposing pulsing magenta chevrons along left & right walls
+          const mp = 0.45 + Math.sin(nowPerfFx * 0.014) * 0.35;
+          const cy = b.y + b.h / 2;
+          g.lineStyle(2.5, 0xec4899, mp);
+          g.lineBetween(b.x + 12, cy - 10, b.x + 5, cy);
+          g.lineBetween(b.x + 5, cy, b.x + 12, cy + 10);
+          g.lineBetween(b.x + b.w - 12, cy - 10, b.x + b.w - 5, cy);
+          g.lineBetween(b.x + b.w - 5, cy, b.x + b.w - 12, cy + 10);
+        }
+      }
+
+      // Board Swap telegraph warning overlay (shrinking progress bar + closing corner brackets)
+      const swapRemMs = me ? me.swapTelegraphEndsAt - serverNow : 0;
+      if (engine.alive && swapRemMs > 0) {
+        const sp = 0.65 + Math.sin(nowPerfFx * 0.022) * 0.32;
+        const frac = Math.min(1, swapRemMs / 1500);
+        g.fillStyle(0xef4444, 0.24 * sp);
+        g.fillRect(b.x, b.y, b.w * frac, 5);
+        const br = 12 + (1 - frac) * 14;
+        g.lineStyle(3, 0xef4444, sp);
+        g.lineBetween(b.x + 4, b.y + 4, b.x + 4 + br, b.y + 4);
+        g.lineBetween(b.x + 4, b.y + 4, b.x + 4, b.y + 4 + br);
+        g.lineBetween(b.x + b.w - 4, b.y + 4, b.x + b.w - 4 - br, b.y + 4);
+        g.lineBetween(b.x + b.w - 4, b.y + 4, b.x + b.w - 4, b.y + 4 + br);
+        g.lineBetween(b.x + 4, b.y + b.h - 4, b.x + 4 + br, b.y + b.h - 4);
+        g.lineBetween(b.x + 4, b.y + b.h - 4, b.x + 4, b.y + b.h - 4 - br);
+        g.lineBetween(b.x + b.w - 4, b.y + b.h - 4, b.x + b.w - 4 - br, b.y + b.h - 4);
+        g.lineBetween(b.x + b.w - 4, b.y + b.h - 4, b.x + b.w - 4, b.y + b.h - 4 - br);
+      }
+
+      // Instant ability burst animations (sweep wave, shield shockwave, swap flash)
+      if (this.abilityBursts.length > 0) {
+        const nextBursts: AbilityBurst[] = [];
+        for (const ab of this.abilityBursts) {
+          const elapsed = nowPerfFx - ab.startedAt;
+          if (elapsed >= ab.durationMs) continue;
+          nextBursts.push(ab);
+          const p = Math.min(1, elapsed / ab.durationMs);
+          const fade = 1 - p;
+          if (ab.kind === "sweep") {
+            const h = Math.min(b.h, (ab.rows ?? 3) * cs);
+            g.fillStyle(0x14b8a6, 0.36 * fade);
+            g.fillRect(b.x, b.y + b.h - h, b.w, h);
+            const sweepY = b.y + b.h - h * (1 - p);
+            g.fillStyle(0xffffff, 0.72 * fade);
+            g.fillRect(b.x, sweepY - 2, b.w, 4);
+            this.drawGlowRect(b, 0x14b8a6, 2.5, 0.9 * fade);
+          } else if (ab.kind === "shield_block" && ab.sessionId === this.callbacks.getMySessionId()) {
+            const exp = p * 10;
+            g.lineStyle(3, 0x22c55e, 0.9 * fade);
+            g.strokeRect(b.x - exp, b.y - exp, b.w + exp * 2, b.h + exp * 2);
+          } else if (ab.kind === "swap_done") {
+            g.fillStyle(0xef4444, 0.25 * fade);
+            g.fillRect(b.x, b.y, b.w, b.h);
+            this.drawGlowRect(b, 0xef4444, 3, fade);
+          }
+        }
+        this.abilityBursts = nextBursts;
+      }
+
+      // Board outline + landing edge indicator + glowing active-ability aura rings
       g.lineStyle(boxStrokeW, tc.borderColor, 1);
       g.strokeRect(b.x, b.y, b.w, b.h);
       const landingColor = this.flowMode === "chaos" ? tc.landingChaos : tc.landingDefault;
       this.drawLandingEdgeAccent(b, flow, landingColor, 2.5, this.flowMode === "chaos" || flow !== "down" ? 0.95 : 0.45);
+      if (engine.alive) {
+        if (swapRemMs > 0) {
+          this.drawGlowRect(b, 0xef4444, 3, 0.65 + Math.sin(nowPerfFx * 0.022) * 0.3);
+        } else if (myMods.mirrorLateral) {
+          this.drawGlowRect(b, 0xec4899, 2.8, 0.62 + Math.sin(nowPerfFx * 0.012) * 0.28);
+        } else if (myMods.gravityMultiplier > 1) {
+          this.drawGlowRect(b, 0xf59e0b, 2.6, 0.6 + Math.sin(nowPerfFx * 0.016) * 0.3);
+        } else if (myMods.hidePreview) {
+          this.drawGlowRect(b, 0xa855f7, 2.4, 0.56 + Math.sin(nowPerfFx * 0.008) * 0.24);
+        } else if (myMods.gravityMultiplier < 1) {
+          this.drawGlowRect(b, 0x38bdf8, 2.4, 0.52 + Math.sin(nowPerfFx * 0.006) * 0.25);
+        } else if (myMods.hasShield) {
+          this.drawGlowRect(b, 0x22c55e, 2, 0.4 + Math.sin(nowPerfFx * 0.008) * 0.2);
+        } else if (me && me.debuffImmuneUntil > serverNow) {
+          this.drawGlowRect(b, 0x38bdf8, 1.5, 0.35 + Math.sin(nowPerfFx * 0.01) * 0.2);
+        }
+      }
       if (specialBorderAlpha > 0) {
         g.lineStyle(2, tc.clearSpecialColor, specialBorderAlpha);
         g.strokeRect(b.x - 1, b.y - 1, b.w + 2, b.h + 2);
@@ -2134,6 +2609,120 @@ export class MatchScene extends Phaser.Scene {
       this.drawStyledCell(startX + dx * cell, startY + dy * cell, cell, colorInt, alpha, {
         isPiece: true,
       });
+    }
+  }
+
+  private drawGlowRect(rect: Rect, colorInt: number, thickness: number, alpha: number): void {
+    const g = this.g;
+    g.lineStyle(thickness + 5, colorInt, alpha * 0.14);
+    g.strokeRect(rect.x - 2.5, rect.y - 2.5, rect.w + 5, rect.h + 5);
+    g.lineStyle(thickness + 2, colorInt, alpha * 0.34);
+    g.strokeRect(rect.x - 1.5, rect.y - 1.5, rect.w + 3, rect.h + 3);
+    g.lineStyle(thickness, colorInt, alpha);
+    g.strokeRect(rect.x - 0.5, rect.y - 0.5, rect.w + 1, rect.h + 1);
+  }
+
+  private drawPowerUpIcon(
+    id: PowerUpId,
+    cx: number,
+    cy: number,
+    size: number,
+    colorInt: number,
+    alpha: number,
+  ): void {
+    const g = this.g;
+    const r = size / 2;
+    const lw = Math.max(1.2, Math.min(2.2, size * 0.11));
+    g.lineStyle(lw, colorInt, alpha);
+
+    switch (id) {
+      case "slowmo": {
+        // Hourglass vector
+        g.lineBetween(cx - r * 0.65, cy - r * 0.78, cx + r * 0.65, cy - r * 0.78);
+        g.lineBetween(cx - r * 0.65, cy + r * 0.78, cx + r * 0.65, cy + r * 0.78);
+        g.lineBetween(cx - r * 0.55, cy - r * 0.78, cx + r * 0.55, cy + r * 0.78);
+        g.lineBetween(cx + r * 0.55, cy - r * 0.78, cx - r * 0.55, cy + r * 0.78);
+        break;
+      }
+      case "surge": {
+        // Lightning bolt vector
+        g.beginPath();
+        g.moveTo(cx + r * 0.18, cy - r * 0.85);
+        g.lineTo(cx - r * 0.55, cy + r * 0.08);
+        g.lineTo(cx + r * 0.08, cy + r * 0.08);
+        g.lineTo(cx - r * 0.18, cy + r * 0.85);
+        g.lineTo(cx + r * 0.55, cy - r * 0.08);
+        g.lineTo(cx - r * 0.08, cy - r * 0.08);
+        g.closePath();
+        g.strokePath();
+        break;
+      }
+      case "shield": {
+        // Shield crest + check
+        g.beginPath();
+        g.moveTo(cx, cy - r * 0.82);
+        g.lineTo(cx + r * 0.72, cy - r * 0.45);
+        g.lineTo(cx + r * 0.58, cy + r * 0.25);
+        g.lineTo(cx, cy + r * 0.85);
+        g.lineTo(cx - r * 0.58, cy + r * 0.25);
+        g.lineTo(cx - r * 0.72, cy - r * 0.45);
+        g.closePath();
+        g.strokePath();
+        g.lineBetween(cx - r * 0.25, cy, cx - r * 0.03, cy + r * 0.24);
+        g.lineBetween(cx - r * 0.03, cy + r * 0.24, cx + r * 0.34, cy - r * 0.2);
+        break;
+      }
+      case "mirror": {
+        // Opposing horizontal arrows
+        g.lineBetween(cx - r * 0.78, cy - r * 0.35, cx + r * 0.28, cy - r * 0.35);
+        g.lineBetween(cx - r * 0.78, cy - r * 0.35, cx - r * 0.4, cy - r * 0.68);
+        g.lineBetween(cx - r * 0.78, cy - r * 0.35, cx - r * 0.4, cy - r * 0.02);
+        g.lineBetween(cx + r * 0.78, cy + r * 0.35, cx - r * 0.28, cy + r * 0.35);
+        g.lineBetween(cx + r * 0.78, cy + r * 0.35, cx + r * 0.4, cy + r * 0.02);
+        g.lineBetween(cx + r * 0.78, cy + r * 0.35, cx + r * 0.4, cy + r * 0.68);
+        break;
+      }
+      case "fog": {
+        // Slashed eye
+        g.strokeEllipse(cx, cy, size * 0.88, size * 0.52);
+        g.fillStyle(colorInt, alpha);
+        g.fillCircle(cx, cy, Math.max(1.2, r * 0.2));
+        g.lineBetween(cx - r * 0.72, cy - r * 0.72, cx + r * 0.72, cy + r * 0.72);
+        break;
+      }
+      case "hold_lock": {
+        // Padlock vector
+        const bw = size * 0.7;
+        const bh = size * 0.5;
+        g.strokeRect(cx - bw / 2, cy - r * 0.05, bw, bh);
+        g.beginPath();
+        g.arc(cx, cy - r * 0.05, bw * 0.3, Math.PI, 0, false);
+        g.strokePath();
+        g.fillStyle(colorInt, alpha);
+        g.fillCircle(cx, cy + bh * 0.42, Math.max(1, r * 0.14));
+        break;
+      }
+      case "sweep": {
+        // Triple sweep bars + upward chevron
+        g.lineBetween(cx - r * 0.75, cy + r * 0.15, cx + r * 0.75, cy + r * 0.15);
+        g.lineBetween(cx - r * 0.55, cy + r * 0.5, cx + r * 0.55, cy + r * 0.5);
+        g.lineBetween(cx - r * 0.35, cy + r * 0.8, cx + r * 0.35, cy + r * 0.8);
+        g.lineBetween(cx - r * 0.38, cy - r * 0.3, cx, cy - r * 0.78);
+        g.lineBetween(cx, cy - r * 0.78, cx + r * 0.38, cy - r * 0.3);
+        break;
+      }
+      case "swap": {
+        // Opposing circular swap arrows
+        g.beginPath();
+        g.arc(cx, cy, r * 0.58, Math.PI * 1.15, Math.PI * 1.9, false);
+        g.strokePath();
+        g.beginPath();
+        g.arc(cx, cy, r * 0.58, Math.PI * 0.15, Math.PI * 0.9, false);
+        g.strokePath();
+        g.lineBetween(cx + r * 0.58, cy - r * 0.15, cx + r * 0.28, cy - r * 0.5);
+        g.lineBetween(cx - r * 0.58, cy + r * 0.15, cx - r * 0.28, cy + r * 0.5);
+        break;
+      }
     }
   }
 }
