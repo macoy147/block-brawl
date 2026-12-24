@@ -245,6 +245,14 @@
         <symbol id="ico-pu-empty" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="12 3 21 12 12 21 3 12 12 3"/>
         </symbol>
+        <symbol id="ico-bot" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="8" width="16" height="12" rx="3"/>
+          <line x1="12" y1="8" x2="12" y2="4"/>
+          <circle cx="12" cy="3" r="1" fill="currentColor" stroke="none"/>
+          <circle cx="9" cy="13.5" r="1.2" fill="currentColor" stroke="none"/>
+          <circle cx="15" cy="13.5" r="1.2" fill="currentColor" stroke="none"/>
+          <line x1="9" y1="17" x2="15" y2="17"/>
+        </symbol>
       </defs>
     </svg>
 
@@ -530,6 +538,26 @@
                 <span id="vote-status-flow" class="vote-col-status">Choose 1</span>
               </div>
               <div id="vote-flows" class="vote-options"></div>
+            </div>
+          </div>
+
+          <div id="vote-group-bots" class="vote-powerups-bar hidden">
+            <div class="vote-powerups-meta">
+              <span class="vote-powerups-title">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-bot"/></svg>
+                <span>Practice Bots</span>
+              </span>
+              <span id="vote-status-bots" class="muted small-inline">Off · pure 1P scoring</span>
+            </div>
+            <div id="vote-bots" class="vote-bots-options" role="group" aria-label="Practice bot count">
+              <button type="button" class="bot-count-btn" data-bots="0">Off</button>
+              <button type="button" class="bot-count-btn" data-bots="1">1</button>
+              <button type="button" class="bot-count-btn" data-bots="2">2</button>
+              <button type="button" class="bot-count-btn" data-bots="3">3</button>
+              <button type="button" class="bot-count-btn" data-bots="4">4</button>
+              <button type="button" class="bot-count-btn" data-bots="5">5</button>
+              <button type="button" class="bot-count-btn" data-bots="6">6</button>
+              <button type="button" class="bot-count-btn" data-bots="7">7</button>
             </div>
           </div>
 

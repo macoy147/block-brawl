@@ -33,6 +33,7 @@ export const PlayerState = schema(
     colorIndex: t.number().default(0),
     seatIndex: t.number().default(0),
     isHost: t.boolean().default(false),
+    isBot: t.boolean().default(false),
 
     connected: t.boolean().default(true),
     reconnectDeadline: t.number().default(0),
@@ -92,6 +93,7 @@ export const BrawlRoomState = schema(
   {
     roomCode: t.string().default(""),
     isSoloRoom: t.boolean().default(false),
+    botCount: t.number().default(0),
     phase: t.string().default("lobby"),
     phaseEndsAt: t.number().default(0),
     serverNow: t.number().default(0),

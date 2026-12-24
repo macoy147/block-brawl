@@ -86,6 +86,17 @@ import {
   PlayerState,
 } from "../schema/BrawlRoomState.js";
 import { getMediaCatalog } from "../mediaCatalog.js";
+import { BotController } from "../bot/BotController.js";
+
+const BOT_NAMES = [
+  "Bot Nova",
+  "Bot Pixel",
+  "Bot Blitz",
+  "Bot Echo",
+  "Bot Volt",
+  "Bot Apex",
+  "Bot Flux",
+] as const;
 
 const ROOM_CODES_CHANNEL = "$brawl_room_codes";
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -165,8 +176,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       attackMode?: AttackMode;
       flowMode?: FlowMode;
       powerUps?: "on" | "off";
+      botCount?: number;
     }
   >();
+  private botControllers = new Map<string, BotController>();
   private itemSpawnTrackers = new Map<string, { lastSpawnAt: number; piecesSinceSpawn: number }>();
   private pendingSwaps = new Map<string, PendingSwapEntry>();
   private swapSeq = 0;
@@ -291,7 +304,16 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
         player.voteFlowMode = msg.flowMode;
         saved.flowMode = msg.flowMode;
       }
-      if (!this.isSoloRoom && (msg.powerUps === "on" || msg.powerUps === "off")) {
+      if (this.isSoloRoom && typeof msg.botCount === "number" && Number.isFinite(msg.botCount)) {
+        const clamped = Math.max(0, Math.min(MAX_PLAYERS - 1, Math.trunc(msg.botCount)));
+        this.state.botCount = clamped;
+        saved.botCount = clamped;
+        if (clamped === 0) {
+          player.votePowerUps = "";
+          saved.powerUps = undefined;
+        }
+      }
+      if ((!this.isSoloRoom || this.state.botCount > 0) && (msg.powerUps === "on" || msg.powerUps === "off")) {
         player.votePowerUps = msg.powerUps;
         saved.powerUps = msg.powerUps;
       }
@@ -312,11 +334,11 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
     this.onMessage("start_solo_now", () => {
       if (this.state.phase !== "voting") return;
-      let connected = 0;
+      let connectedHumans = 0;
       this.state.players.forEach((p) => {
-        if (p.connected) connected += 1;
+        if (p.connected && !p.isBot) connectedHumans += 1;
       });
-      if (connected === 1) {
+      if (connectedHumans === 1) {
         this.finishVoting();
       }
     });
@@ -810,6 +832,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   override async onDispose(): Promise<void> {
     this.clearPhaseTimer();
     this.clearAllForfeitTimers();
+    this.botControllers.clear();
     this.lastGarbageSigs.clear();
     activeRooms.delete(this);
     await this.presence.srem(ROOM_CODES_CHANNEL, this.roomId);
@@ -1120,7 +1143,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     let count = 0;
     let allReady = true;
     this.state.players.forEach((p) => {
-      if (!p.connected) return;
+      if (!p.connected || p.isBot) return;
       count += 1;
       if (!p.ready) allReady = false;
     });
@@ -1136,6 +1159,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     this.clearAllForfeitTimers();
     this.votingShortened = false;
     this.confirmedVoteThisRound.clear();
+    this.removeAllBots();
 
     // Remove disconnected players left over from prior match
     const toRemove: string[] = [];
@@ -1160,11 +1184,17 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       p.ready = false;
       if (recycleVotes) {
         const prev = this.lastPlayerVotes.get(p.playerId);
+        if (this.isSoloRoom && typeof prev?.botCount === "number") {
+          this.state.botCount = Math.max(0, Math.min(MAX_PLAYERS - 1, prev.botCount));
+        }
         p.voteMap = prev?.mapId ?? this.state.mapId;
         p.voteDifficulty = prev?.difficultyId ?? this.state.difficultyId;
         p.voteAttackMode = prev?.attackMode ?? this.state.attackMode;
         p.voteFlowMode = prev?.flowMode ?? this.state.flowMode;
-        p.votePowerUps = this.isSoloRoom ? "" : (prev?.powerUps ?? (this.state.powerUpsEnabled ? "on" : "off"));
+        p.votePowerUps =
+          this.isSoloRoom && this.state.botCount <= 0
+            ? ""
+            : (prev?.powerUps ?? (this.state.powerUpsEnabled ? "on" : "off"));
       } else {
         p.voteMap = "";
         p.voteDifficulty = "";
@@ -1236,7 +1266,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     let count = 0;
     let allVoted = true;
     this.state.players.forEach((p) => {
-      if (!p.connected) return;
+      if (!p.connected || p.isBot) return;
       count += 1;
       if (
         !p.voteMap ||
@@ -1292,26 +1322,31 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
     let connectedCount = 0;
     this.state.players.forEach((p) => {
-      if (p.connected) connectedCount += 1;
+      if (p.connected && !p.isBot) connectedCount += 1;
       if (p.voteMap) mapVotes.push(p.voteMap);
       if (p.voteDifficulty) diffVotes.push(p.voteDifficulty);
       if (p.voteAttackMode) modeVotes.push(p.voteAttackMode);
       if (p.voteFlowMode) flowVotes.push(p.voteFlowMode);
-      if (!this.isSoloRoom && p.votePowerUps) powerUpVotes.push(p.votePowerUps);
+      if ((!this.isSoloRoom || this.state.botCount > 0) && p.votePowerUps) {
+        powerUpVotes.push(p.votePowerUps);
+      }
     });
 
+    const hasBots = this.isSoloRoom && this.state.botCount > 0;
     this.state.mapId = this.pickWinner(MAP_ORDER, mapVotes);
     this.state.difficultyId = this.pickWinner(DIFFICULTY_ORDER, diffVotes);
     this.state.attackMode =
-      connectedCount === 1 && modeVotes.length === 0
+      !hasBots && connectedCount === 1 && modeVotes.length === 0
         ? "everyone"
-        : this.pickWinner(ATTACK_MODES, modeVotes);
+        : hasBots && modeVotes.length === 0
+          ? "everyone"
+          : this.pickWinner(ATTACK_MODES, modeVotes);
     const winningFlowMode =
       flowVotes.length === 0 ? "down" : this.pickWinner(FLOW_MODES, flowVotes);
     this.state.flowMode = winningFlowMode;
     this.state.activeFlow = winningFlowMode === "chaos" ? "down" : winningFlowMode;
     this.state.powerUpsEnabled =
-      this.isSoloRoom || powerUpVotes.length === 0
+      (this.isSoloRoom && !hasBots) || powerUpVotes.length === 0
         ? false
         : this.pickWinner(["off", "on"] as const, powerUpVotes) === "on";
     this.state.flowShiftCount = 0;
@@ -1332,6 +1367,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
     this.engines.clear();
     this.lastGarbageSigs.clear();
+    this.removeAllBots();
+    if (this.isSoloRoom && this.state.botCount > 0) {
+      this.spawnBotsForMatch(this.state.botCount);
+    }
     const orderedPlayers: PlayerState[] = [];
     this.state.players.forEach((p) => orderedPlayers.push(p));
     orderedPlayers.sort((a, b) => a.seatIndex - b.seatIndex);
@@ -1405,12 +1444,17 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     };
     this.broadcast("match_start", startMsg);
 
+    this.botControllers.clear();
     this.state.players.forEach((p, sid) => {
       const engine = this.engines.get(sid);
       if (!engine) return;
       this.itemSpawnTrackers.set(sid, { lastSpawnAt: now, piecesSinceSpawn: 0 });
       engine.spawnNextPiece();
       this.syncPlayerFromEngine(p, engine);
+      if (p.isBot) {
+        this.botControllers.set(sid, new BotController(this.state.difficultyId as DifficultyId));
+        return;
+      }
       const client = this.clients.find((c) => c.sessionId === sid);
       if (client) {
         this.sendBoardSync(client, engine, "start", now);
@@ -1460,6 +1504,59 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
             this.trySpawnItemOnBoard(player, engine, now);
           }
         }
+      }
+
+      // Server-controlled Practice Bots
+      if (player.isBot && player.alive) {
+        const engine = this.engines.get(sid);
+        const bot = this.botControllers.get(sid);
+        if (!engine || !bot) return;
+        engine.elapsedMatchMs = Math.max(0, now - this.state.matchStartedAt);
+        const mods = resolveEffectModifiers(player.activeEffects, now, this.state.mapId as MapId);
+        const step = bot.tick(engine, dtMs, now, isSolo, mods);
+        this.syncPlayerFromEngine(player, engine);
+        if (step.locked) {
+          if (!isSolo && this.state.powerUpsEnabled && step.locked.alive) {
+            this.handleCollectedItems(player, step.locked.collectedItems, now);
+            this.onPieceLockedItemSpawn(player, engine, now);
+          }
+          if (!isSolo && step.locked.netAttack > 0) {
+            this.routeAttack(
+              player,
+              step.locked.netAttack,
+              step.locked.clearKind,
+              step.locked.isB2B,
+              step.locked.isPerfectClear,
+              step.locked.comboCount,
+              now,
+            );
+          }
+          if (!step.locked.alive) {
+            this.handleElimination(sid, now);
+          } else if (this.state.attackMode === "target") {
+            const curT = this.state.players.get(player.targetId);
+            if (!curT || !curT.alive || curT.sessionId === sid) {
+              this.assignNextTarget(player);
+            }
+          }
+
+          if (
+            this.state.phase === "playing" &&
+            this.state.flowMode === "chaos" &&
+            (step.locked.clearKind === "quad" || step.locked.linesCleared >= 4)
+          ) {
+            this.startFlowPick(player, "quad", now);
+          }
+        }
+        if (this.state.phase === "playing" && this.state.powerUpsEnabled && player.alive) {
+          const decision = bot.decidePowerUpAction(player, engine, now, this.state.mapId as MapId);
+          if (decision?.action === "replace") {
+            this.handleReplacePowerUp(sid, decision.accept, now);
+          } else if (decision?.action === "use") {
+            this.handleUsePowerUp(sid, undefined, now);
+          }
+        }
+        return;
       }
 
       // Disconnected players' boards keep running on the server until they reconnect or time out
@@ -1543,7 +1640,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     let aliveConnected = 0;
     let allPicked = true;
     this.state.players.forEach((p) => {
-      if (!p.connected || !p.alive) return;
+      if (!p.connected || !p.alive || p.isBot) return;
       aliveConnected += 1;
       if (!p.voteFlowPick) allPicked = false;
     });
@@ -1567,7 +1664,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     const allowed = getAllowedNextFlows(this.state.activeFlow as FlowDirection);
     const votes: string[] = [];
     this.state.players.forEach((p) => {
-      if (p.alive && p.voteFlowPick && allowed.includes(p.voteFlowPick as FlowDirection)) {
+      if (p.alive && !p.isBot && p.voteFlowPick && allowed.includes(p.voteFlowPick as FlowDirection)) {
         votes.push(p.voteFlowPick);
       }
     });
@@ -1862,6 +1959,27 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
     if (isSolo && alivePlayers.length === 0) {
       this.finishMatch(null, now);
+    } else if (this.isSoloRoom && this.state.botCount > 0) {
+      const aliveHumans = alivePlayers.filter((p) => !p.isBot);
+      if (aliveHumans.length === 0 && alivePlayers.length > 0) {
+        // Human topped out against bots — rank surviving bots immediately so user sees results
+        const rankedBots = [...alivePlayers].sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return b.linesCleared - a.linesCleared;
+        });
+        for (let i = 0; i < rankedBots.length; i++) {
+          rankedBots[i].placement = i + 1;
+          rankedBots[i].survivalMs = Math.max(0, now - this.state.matchStartedAt);
+        }
+        this.finishMatch(rankedBots[0], now);
+      } else if (alivePlayers.length <= 1) {
+        const winner = alivePlayers[0] ?? null;
+        if (winner) {
+          winner.placement = 1;
+          winner.survivalMs = Math.max(0, now - this.state.matchStartedAt);
+        }
+        this.finishMatch(winner, now);
+      }
     } else if (!isSolo && alivePlayers.length <= 1) {
       const winner = alivePlayers[0] ?? null;
       if (winner) {
@@ -1971,7 +2089,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     let connected = 0;
     let allAgreed = true;
     this.state.players.forEach((p) => {
-      if (!p.connected) return;
+      if (!p.connected || p.isBot) return;
       connected += 1;
       if (p.playAgainVote !== "same" && p.playAgainVote !== "revote" && p.playAgainVote !== "yes") {
         allAgreed = false;
@@ -1984,7 +2102,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     let sameCount = 0;
     let revoteCount = 0;
     this.state.players.forEach((p) => {
-      if (!p.connected) return;
+      if (!p.connected || p.isBot) return;
       if (p.playAgainVote === "same") sameCount += 1;
       else if (p.playAgainVote === "revote" || p.playAgainVote === "yes") revoteCount += 1;
     });
@@ -2008,6 +2126,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     this.engines.clear();
     this.lastGarbageSigs.clear();
     this.matchVideos.clear();
+    this.removeAllBots();
 
     const toRemove: string[] = [];
     this.state.players.forEach((p, sid) => {
@@ -2055,6 +2174,56 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
     this.reassignHost();
     this.unlock().catch(() => {});
+  }
+
+  // ==================== Practice Bots ====================
+
+  private removeAllBots(): void {
+    const botIds: string[] = [];
+    this.state.players.forEach((p, sid) => {
+      if (p.isBot) botIds.push(sid);
+    });
+    for (const sid of botIds) {
+      this.state.players.delete(sid);
+      this.engines.delete(sid);
+      this.lastGarbageSigs.delete(sid);
+      this.itemSpawnTrackers.delete(sid);
+      this.botControllers.delete(sid);
+    }
+    this.botControllers.clear();
+  }
+
+  private spawnBotsForMatch(count: number): void {
+    const safeCount = Math.max(0, Math.min(MAX_PLAYERS - 1, Math.trunc(count)));
+    if (safeCount <= 0) return;
+
+    const usedColors = new Set<number>();
+    this.state.players.forEach((p) => {
+      usedColors.add(p.colorIndex);
+    });
+
+    for (let i = 0; i < safeCount; i++) {
+      let colorIndex = 0;
+      while (usedColors.has(colorIndex) && colorIndex < MAX_PLAYERS) {
+        colorIndex += 1;
+      }
+      usedColors.add(colorIndex);
+
+      const sid = `bot_${i + 1}`;
+      const bot = new PlayerState();
+      bot.sessionId = sid;
+      bot.playerId = sid;
+      bot.name = BOT_NAMES[i % BOT_NAMES.length];
+      bot.colorIndex = colorIndex % MAX_PLAYERS;
+      bot.seatIndex = this.nextSeatIndex++;
+      bot.isHost = false;
+      bot.isBot = true;
+      bot.connected = true;
+      bot.ready = true;
+      bot.alive = true;
+      bot.videoId = VIDEO_PREF_NONE;
+      this.state.players.set(sid, bot);
+    }
   }
 
   // ==================== Power-Ups Pipeline ====================
@@ -2480,6 +2649,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       if (powerUpId === "sweep") {
         const amp = this.getMapPowerUpParams();
         const res = casterEngine.sweepBottomRows(amp.sweepRows);
+        this.botControllers.get(caster.sessionId)?.clearPlan();
         this.syncPlayerFromEngine(caster, casterEngine);
         const client = this.clients.find((c) => c.sessionId === caster.sessionId);
         if (client) this.sendBoardSync(client, casterEngine, "resync", now);
@@ -2668,6 +2838,8 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
       const amp = this.getMapPowerUpParams();
       BoardEngine.swapBoards(casterEngine, targetEngine, amp.swapSafetyClearRows);
+      this.botControllers.get(caster.sessionId)?.clearPlan();
+      this.botControllers.get(target.sessionId)?.clearPlan();
       this.syncPlayerFromEngine(caster, casterEngine);
       this.syncPlayerFromEngine(target, targetEngine);
 

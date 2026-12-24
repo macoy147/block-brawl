@@ -4240,3 +4240,60 @@ body[data-theme="pocket-mono"] .vote-ultra-badge {
     animation: none !important;
   }
 }
+
+/* Practice Bots Voting Selector & Rankings Badge */
+.vote-bots-options {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.bot-count-btn {
+  min-width: 34px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1.5px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.bot-count-btn:hover {
+  border-color: var(--option-hover-border);
+  background: var(--option-hover);
+}
+
+.bot-count-btn.selected {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.18);
+  color: var(--accent-soft-text);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+body[data-theme="pop-ink"] .bot-count-btn.selected {
+  background: #ffcb19;
+  color: #18181b;
+  border-color: #18181b;
+  box-shadow: 2px 2px 0 #18181b;
+}
+
+.badge-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--accent-soft-text);
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  vertical-align: middle;
+}

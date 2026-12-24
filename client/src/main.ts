@@ -166,6 +166,9 @@ const voteDifficulties = $<HTMLElement>("vote-difficulties");
 const voteModes = $<HTMLElement>("vote-modes");
 const voteFlows = $<HTMLElement>("vote-flows");
 const voteGroupMode = $<HTMLElement>("vote-group-mode");
+const voteGroupBots = $<HTMLElement>("vote-group-bots");
+const voteStatusBots = $<HTMLElement>("vote-status-bots");
+const voteBotsContainer = $<HTMLElement>("vote-bots");
 const voteGroupPowerUps = $<HTMLElement>("vote-group-powerups");
 const voteStatusPowerUps = $<HTMLElement>("vote-status-powerups");
 const votePowerUpsContainer = $<HTMLElement>("vote-powerups");
@@ -384,12 +387,14 @@ const localVotes: {
   attackMode: string;
   flowMode: string;
   powerUps: string;
+  botCount: number | null;
 } = {
   mapId: "",
   difficultyId: "",
   attackMode: "",
   flowMode: "",
   powerUps: "",
+  botCount: null,
 };
 let localFlowPick = "";
 
@@ -860,6 +865,23 @@ touchOfferPill.addEventListener("click", () => {
   touchOfferPill.blur();
 });
 
+voteBotsContainer.querySelectorAll<HTMLButtonElement>(".bot-count-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    audio.unlock();
+    const count = Number(btn.dataset.bots);
+    if (!Number.isInteger(count) || count < 0 || count > 7) return;
+    localVotes.botCount = count;
+    if (count === 0) {
+      localVotes.powerUps = "";
+    }
+    net.sendVote({ botCount: count });
+    if (currentState?.phase === "voting") {
+      renderVoting(currentState);
+    }
+    btn.blur();
+  });
+});
+
 votePowerUpsContainer.querySelectorAll<HTMLButtonElement>(".powerup-vote-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     audio.unlock();
@@ -899,13 +921,13 @@ function syncTouchControlsForFlow(flow: FlowDirection): void {
 }
 
 function syncTouchUtilityLabels(): void {
-  const isSolo = Boolean(currentState?.isSoloRoom) || (currentState?.initialPlayerCount ?? 1) <= 1;
+  const isPureSolo = (currentState?.initialPlayerCount ?? 1) <= 1;
   const isTarget =
-    currentState?.attackMode === "target" && (currentState?.initialPlayerCount ?? 1) > 1 && localAlive;
-  const showPowerUpBtn = !isSolo && Boolean(currentState?.powerUpsEnabled) && localAlive;
+    currentState?.attackMode === "target" && !isPureSolo && localAlive;
+  const showPowerUpBtn = !isPureSolo && Boolean(currentState?.powerUpsEnabled) && localAlive;
   tbtnPowerUp.classList.toggle("hidden", !showPowerUpBtn);
   tbtnTarget.classList.toggle("hidden", !isTarget);
-  tbtnMic.classList.toggle("hidden", isSolo);
+  tbtnMic.classList.toggle("hidden", Boolean(currentState?.isSoloRoom));
   tbtnTray.textContent = localAlive ? "Sounds" : "Emotes";
   renderVoiceUi(voice.getSnapshot());
 }
@@ -1984,8 +2006,8 @@ function showPowerUpEventBanner(msg: PowerUpEventMessage): void {
 
 function renderPowerUpHud(force = false): void {
   const state = currentState;
-  const isSolo = Boolean(state?.isSoloRoom) || (state?.initialPlayerCount ?? 1) <= 1;
-  const enabled = Boolean(state && !isSolo && state.powerUpsEnabled && (state.phase === "playing" || state.phase === "countdown" || state.phase === "flow_pick"));
+  const isPureSolo = (state?.initialPlayerCount ?? 1) <= 1;
+  const enabled = Boolean(state && !isPureSolo && state.powerUpsEnabled && (state.phase === "playing" || state.phase === "countdown" || state.phase === "flow_pick"));
   matchPowerUpBar.classList.toggle("hidden", !enabled);
   if (!enabled || !state) {
     if (lastPowerUpHudSig !== "off") {
@@ -2158,6 +2180,7 @@ function renderForPhase(state: RoomStateView): void {
     localVotes.attackMode = "";
     localVotes.flowMode = "";
     localVotes.powerUps = "";
+    localVotes.botCount = null;
     lastVotingStatusSig = "";
     hasInteractedInVoting = false;
   }
@@ -2460,9 +2483,10 @@ function initVotingDom(): void {
       desc: ATTACK_MODE_LABELS[id].description,
     })),
     (attackMode) => {
-      const players = currentState ? getSortedPlayers(currentState).filter((p) => p.connected) : [];
-      const isSolo = Boolean(currentState?.isSoloRoom) || players.length <= 1;
-      if (isSolo) return;
+      const players = currentState ? getSortedPlayers(currentState).filter((p) => p.connected && !p.isBot) : [];
+      const effectiveBots = currentState?.isSoloRoom ? (localVotes.botCount ?? currentState.botCount ?? 0) : 0;
+      const hasOpponents = currentState?.isSoloRoom ? effectiveBots > 0 : players.length > 1;
+      if (!hasOpponents) return;
       localVotes.attackMode = attackMode;
       net.sendVote({ attackMode: attackMode as AttackMode });
     },
@@ -2700,9 +2724,12 @@ function updateColumnStatus(el: HTMLElement, picked: boolean, optionalLabel?: st
 
 function renderVoting(state: RoomStateView): void {
   syncVotingTimerUi(state);
-  const players = getSortedPlayers(state).filter((p) => p.connected);
+  const players = getSortedPlayers(state).filter((p) => p.connected && !p.isBot);
   const me = state.players.get(net.sessionId);
-  const isSolo = Boolean(state.isSoloRoom) || players.length <= 1;
+  const isSoloRoom = Boolean(state.isSoloRoom);
+  const isSolo = isSoloRoom || players.length <= 1;
+  const effectiveBotCount = isSoloRoom ? (localVotes.botCount ?? state.botCount ?? 0) : 0;
+  const hasOpponents = isSoloRoom ? effectiveBotCount > 0 : players.length > 1;
 
   const myMap = localVotes.mapId || me?.voteMap || "";
   const myDiff = localVotes.difficultyId || me?.voteDifficulty || "";
@@ -2710,14 +2737,36 @@ function renderVoting(state: RoomStateView): void {
   const myFlow = localVotes.flowMode || me?.voteFlowMode || "";
   const myPowerUps = localVotes.powerUps || me?.votePowerUps || "";
 
+  const diffLabel = DIFFICULTIES[(myDiff || state.difficultyId || "normal") as DifficultyId]?.label ?? "Normal";
+
   votingTitle.textContent = isSolo ? "Choose Practice Settings" : "Vote for Match Settings";
   votingSubtitle.textContent = isSolo
-    ? "Click a Map, Difficulty, and Flow, then start practice anytime (clears score points in solo)."
+    ? effectiveBotCount > 0
+      ? `Practice against ${effectiveBotCount} ${diffLabel} ${effectiveBotCount === 1 ? "bot" : "bots"} — Attack Mode & Power-Ups unlocked!`
+      : "Click a Map, Difficulty, and Flow — or add Practice Bots to battle AI!"
     : "Click one choice in each column. Most votes wins; ties break at random.";
 
   votingSoloActions.classList.toggle("hidden", !isSolo);
-  voteGroupPowerUps.classList.toggle("hidden", isSolo);
-  if (!isSolo) {
+  voteGroupBots.classList.toggle("hidden", !isSoloRoom);
+  if (isSoloRoom) {
+    voteStatusBots.textContent =
+      effectiveBotCount === 0
+        ? "Off · pure 1P scoring"
+        : `${effectiveBotCount} ${effectiveBotCount === 1 ? "Bot" : "Bots"} · ${diffLabel} AI · unlocks Attack Mode & Power-Ups`;
+    voteBotsContainer.querySelectorAll<HTMLButtonElement>(".bot-count-btn").forEach((btn) => {
+      const val = Number(btn.dataset.bots);
+      btn.classList.toggle("selected", val === effectiveBotCount);
+    });
+    setBtnLabel(
+      btnVoteStart,
+      effectiveBotCount > 0
+        ? `Start vs ${effectiveBotCount} ${effectiveBotCount === 1 ? "Bot" : "Bots"}`
+        : "Start Practice",
+    );
+  }
+
+  voteGroupPowerUps.classList.toggle("hidden", !hasOpponents);
+  if (hasOpponents) {
     voteStatusPowerUps.textContent =
       myPowerUps === "on"
         ? "✓ You voted On"
@@ -2748,17 +2797,17 @@ function renderVoting(state: RoomStateView): void {
     me?.voteMap && me?.voteDifficulty && me?.voteAttackMode && me?.voteFlowMode,
   );
   votingGroupActions.classList.toggle("hidden", isSolo || hasInteractedInVoting || !hasPrefilledAll);
-  voteGroupMode.classList.toggle("solo-muted", isSolo);
+  voteGroupMode.classList.toggle("solo-muted", !hasOpponents);
 
   updateColumnStatus(voteStatusMap, Boolean(myMap));
   updateColumnStatus(voteStatusDiff, Boolean(myDiff));
-  updateColumnStatus(voteStatusMode, !isSolo && Boolean(myMode), isSolo ? "Solo (scoring)" : "Choose 1");
+  updateColumnStatus(voteStatusMode, hasOpponents && Boolean(myMode), !hasOpponents ? "Solo (scoring)" : "Choose 1");
   updateColumnStatus(voteStatusFlow, Boolean(myFlow));
 
-  updateVoteGroupDom("voteMap", myMap, players, isSolo);
-  updateVoteGroupDom("voteDifficulty", myDiff, players, isSolo);
-  updateVoteGroupDom("voteAttackMode", myMode, players, isSolo);
-  updateVoteGroupDom("voteFlowMode", myFlow, players, isSolo);
+  updateVoteGroupDom("voteMap", myMap, players, !hasOpponents);
+  updateVoteGroupDom("voteDifficulty", myDiff, players, !hasOpponents);
+  updateVoteGroupDom("voteAttackMode", myMode, players, !hasOpponents);
+  updateVoteGroupDom("voteFlowMode", myFlow, players, !hasOpponents);
 
   const myId = net.sessionId;
   const statusList = players.map((p) => {
@@ -2793,7 +2842,7 @@ function renderVoting(state: RoomStateView): void {
 
 function renderMatchChrome(state: RoomStateView): void {
   const activeFlow = (state.activeFlow || "down") as FlowDirection;
-  const metaSig = `${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${activeFlow}|${state.initialPlayerCount}|${state.powerUpsEnabled}`;
+  const metaSig = `${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${activeFlow}|${state.initialPlayerCount}|${state.powerUpsEnabled}|${state.botCount ?? 0}`;
   if (metaSig !== lastMatchMetaSig) {
     lastMatchMetaSig = metaSig;
     const mapLabel = MAPS[state.mapId as MapId]?.label ?? "Standard";
@@ -2806,9 +2855,13 @@ function renderMatchChrome(state: RoomStateView): void {
       state.flowMode === "chaos"
         ? `Chaos (${FLOW_DIRECTION_INFO[activeFlow].arrow})`
         : FLOW_DIRECTION_INFO[activeFlow].shortLabel;
+    const botSuffix =
+      state.isSoloRoom && (state.botCount ?? 0) > 0
+        ? ` · ${state.botCount} ${state.botCount === 1 ? "Bot" : "Bots"}`
+        : "";
     const puSuffix = state.powerUpsEnabled && (state.initialPlayerCount ?? 1) > 1 ? " · Items" : "";
     const ampSuffix = MAPS[state.mapId as MapId]?.isUltra ? " · AMP" : "";
-    matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}${puSuffix}${ampSuffix}`;
+    matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}${botSuffix}${puSuffix}${ampSuffix}`;
     syncTouchControlsForFlow(activeFlow);
   }
   syncChaosTimerPill(state);
@@ -2877,9 +2930,9 @@ function renderBottomKeybar(force = false): void {
       chip.appendChild(document.createTextNode(emote.label));
       keybarItems.appendChild(chip);
     }
-    const isSolo = Boolean(currentState?.isSoloRoom) || (currentState?.initialPlayerCount ?? 1) <= 1;
+    const isPureSolo = (currentState?.initialPlayerCount ?? 1) <= 1;
     keybarHint.textContent =
-      !isSolo && me && me.placement > 0
+      !isPureSolo && me && me.placement > 0
         ? `${formatOrdinal(me.placement)} Place — 1–9: Emotes`
         : "ELIMINATED — 1–9: Emotes";
   }
@@ -2893,7 +2946,9 @@ function formatDuration(ms: number): string {
 }
 
 function renderResults(state: RoomStateView): void {
-  const isSolo = Boolean(state.isSoloRoom) || (state.initialPlayerCount ?? 1) <= 1;
+  const isSoloRoom = Boolean(state.isSoloRoom);
+  const isPureSolo = (state.initialPlayerCount ?? 1) <= 1;
+  const isSolo = isPureSolo;
   const players = getSortedPlayers(state);
   players.sort((a, b) => {
     const ra = a.placement || 99;
@@ -2917,6 +2972,7 @@ function renderResults(state: RoomStateView): void {
   const prevDiffLabel = DIFFICULTIES[state.difficultyId as DifficultyId]?.label ?? "Normal";
   const prevModeLabel = ATTACK_MODE_LABELS[state.attackMode as AttackMode]?.label ?? "Everyone";
   const prevFlowLabel = FLOW_MODE_LABELS[state.flowMode as FlowMode]?.label ?? "Normal ↓";
+  const botCount = state.isSoloRoom ? (state.botCount ?? 0) : 0;
   const chipLabels = isSolo
     ? [prevMapLabel, prevDiffLabel, prevFlowLabel]
     : [
@@ -2924,6 +2980,7 @@ function renderResults(state: RoomStateView): void {
         prevDiffLabel,
         prevModeLabel,
         prevFlowLabel,
+        ...(botCount > 0 ? [`${botCount} ${botCount === 1 ? "Bot" : "Bots"}`] : []),
         state.powerUpsEnabled ? "Power-Ups On" : "Power-Ups Off",
       ];
   resultsPrevSettings.innerHTML = "";
@@ -2975,11 +3032,11 @@ function renderResults(state: RoomStateView): void {
     resultsSubtitle.textContent = `${totalPlayers} players ranked`;
   }
 
-  resultsPaTitle.textContent = isSolo ? "Practice Again?" : "Play Again?";
-  resultsPaPrefix.textContent = isSolo ? "Choose within" : "Everyone must pick within";
+  resultsPaTitle.textContent = isSoloRoom ? "Practice Again?" : "Play Again?";
+  resultsPaPrefix.textContent = isSoloRoom ? "Choose within" : "Everyone must pick within";
   setBtnLabel(btnPaSame, "Play Again (Same)");
-  setBtnLabel(btnPaRevote, isSolo ? "Change Settings" : "Vote Again");
-  setBtnLabel(btnPaNo, isSolo ? "Back to Home" : "No (Lobby)");
+  setBtnLabel(btnPaRevote, isSoloRoom ? "Change Settings" : "Vote Again");
+  setBtnLabel(btnPaNo, isSoloRoom ? "Back to Home" : "No (Lobby)");
 
   resultsBody.innerHTML = "";
   for (let idx = 0; idx < players.length; idx++) {
@@ -3008,6 +3065,13 @@ function renderResults(state: RoomStateView): void {
       you.className = "badge-you";
       you.textContent = "(you)";
       nameWrap.appendChild(you);
+    }
+    if (p.isBot) {
+      const bTag = document.createElement("span");
+      bTag.className = "badge-bot";
+      bTag.appendChild(makeIconSvg("ico-bot", "ico ico-xs"));
+      bTag.appendChild(document.createTextNode("BOT"));
+      nameWrap.appendChild(bTag);
     }
     if (isWinnerRow) {
       const wTag = document.createElement("span");
@@ -3039,9 +3103,9 @@ function renderResults(state: RoomStateView): void {
   }
 
   playAgainVotes.innerHTML = "";
-  if (!isSolo) {
+  if (!isSoloRoom) {
     for (const p of players) {
-      if (!p.connected) continue;
+      if (!p.connected || p.isBot) continue;
       const v = p.playAgainVote;
       const cls = v === "same" ? "same" : v === "revote" || v === "yes" ? "yes" : v === "no" ? "no" : "";
       const label =

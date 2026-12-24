@@ -23,6 +23,7 @@ export interface VoteMessage {
   attackMode?: AttackMode;
   flowMode?: FlowMode;
   powerUps?: "on" | "off";
+  botCount?: number;
 }
 
 export interface FlowPickMessage {
@@ -263,6 +264,7 @@ export interface PlayerStateView {
   colorIndex: number;
   seatIndex: number;
   isHost: boolean;
+  isBot?: boolean;
   connected: boolean;
   reconnectDeadline: number;
   ready: boolean;
@@ -319,6 +321,7 @@ export interface PlayerMapView {
 export interface RoomStateView {
   roomCode: string;
   isSoloRoom: boolean;
+  botCount?: number;
   phase: string;
   phaseEndsAt: number;
   serverNow: number;
