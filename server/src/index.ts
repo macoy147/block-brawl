@@ -4,12 +4,65 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ROOM_NAME } from "@block-brawl/shared";
+import {
+  DIFFICULTY_ORDER,
+  FLOW_MODES,
+  MAP_ORDER,
+  ROOM_NAME,
+  type DifficultyId,
+  type FlowMode,
+  type LeaderboardTab,
+  type MapId,
+} from "@block-brawl/shared";
 import { BrawlRoom, activeRooms } from "./rooms/BrawlRoom.js";
 import { getMediaCatalog, resolveMediaDir } from "./mediaCatalog.js";
 import { parseCookies, playerProfileStore } from "./profileStore.js";
+import { leaderboardStore } from "./leaderboardStore.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function loadOptionalEnvFiles(): void {
+  const candidates = [
+    path.resolve(process.cwd(), ".env"),
+    path.resolve(__dirname, "..", "..", ".env"),
+  ];
+  const seen = new Set<string>();
+  for (const filePath of candidates) {
+    if (seen.has(filePath)) continue;
+    seen.add(filePath);
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const content = fs.readFileSync(filePath, "utf8");
+      for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eq = line.indexOf("=");
+        if (eq <= 0) continue;
+        const key = line.slice(0, eq).trim();
+        if (!key || process.env[key] !== undefined) continue;
+        let val = line.slice(eq + 1).trim();
+        if (
+          (val.startsWith('"') && val.endsWith('"')) ||
+          (val.startsWith("'") && val.endsWith("'"))
+        ) {
+          val = val.slice(1, -1);
+        }
+        process.env[key] = val;
+      }
+    } catch {
+      // Ignore unreadable optional .env file
+    }
+  }
+}
+
+loadOptionalEnvFiles();
+
+const LEADERBOARD_TABS: readonly LeaderboardTab[] = [
+  "multiplayer_wins",
+  "multiplayer_score",
+  "bots",
+  "solo",
+];
 const PORT = Number(process.env.PORT) || 2567;
 const HOST = "0.0.0.0";
 
@@ -49,7 +102,64 @@ const server = new Server({
     app.use(express.json());
 
     app.get("/api/health", (_req, res) => {
-      res.json({ ok: true, rooms: activeRooms.size, timestamp: Date.now() });
+      res.json({
+        ok: true,
+        rooms: activeRooms.size,
+        database: leaderboardStore.getBackend(),
+        timestamp: Date.now(),
+      });
+    });
+
+    app.get("/api/leaderboards", async (req, res) => {
+      try {
+        const rawTab = String(req.query.tab || "multiplayer_wins");
+        const tab: LeaderboardTab = LEADERBOARD_TABS.includes(rawTab as LeaderboardTab)
+          ? (rawTab as LeaderboardTab)
+          : "multiplayer_wins";
+
+        const rawMap = String(req.query.mapId || "all");
+        const mapId: MapId | "all" =
+          rawMap !== "all" && MAP_ORDER.includes(rawMap as MapId) ? (rawMap as MapId) : "all";
+
+        const rawDiff = String(req.query.difficultyId || "all");
+        const difficultyId: DifficultyId | "all" =
+          rawDiff !== "all" && DIFFICULTY_ORDER.includes(rawDiff as DifficultyId)
+            ? (rawDiff as DifficultyId)
+            : "all";
+
+        const rawFlow = String(req.query.flowMode || "all");
+        const flowMode: FlowMode | "all" =
+          rawFlow !== "all" && FLOW_MODES.includes(rawFlow as FlowMode)
+            ? (rawFlow as FlowMode)
+            : "all";
+
+        const rawPowerUps = String(req.query.powerUps || "all");
+        const powerUps: "all" | "on" | "off" =
+          rawPowerUps === "on" || rawPowerUps === "off" ? rawPowerUps : "all";
+
+        const rawLimit = Number(req.query.limit);
+        const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+
+        const cookies = parseCookies(req.headers.cookie);
+        const playerKey = String(req.query.playerKey || cookies.bb_client_key || "").trim();
+
+        const data = await leaderboardStore.queryLeaderboard({
+          tab,
+          mapId,
+          difficultyId,
+          flowMode,
+          powerUps,
+          limit,
+          playerKey,
+        });
+        res.json(data);
+      } catch (err) {
+        console.error("[leaderboard] query failed:", err);
+        res.status(503).json({
+          ok: false,
+          error: "Leaderboard temporarily unavailable.",
+        });
+      }
     });
 
     app.get("/api/network-info", (_req, res) => {
@@ -144,7 +254,8 @@ if (lanAddresses.length > 0) {
 }
 console.log(`  Client:  ${hasClientDist ? "serving client/dist" : "dev mode (run client on :5173)"}`);
 const mediaCatalog = getMediaCatalog(true);
-console.log(`  Media:   ${mediaCatalog.audio.length} custom audio, ${mediaCatalog.videos.length} videos`);
+console.log(`  Media:    ${mediaCatalog.audio.length} custom audio, ${mediaCatalog.videos.length} videos`);
+console.log(`  Database: ${leaderboardStore.getBackendLabel()}`);
 console.log("");
 
 let shuttingDown = false;

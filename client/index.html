@@ -324,6 +324,7 @@
             </button>
           </div>
 
+          <div id="home-sync-banner" class="home-sync-banner hidden" role="status"></div>
           <div id="home-error" class="inline-error hidden" role="alert"></div>
 
           <div class="controls-mini">
@@ -342,10 +343,16 @@
             </div>
             <div id="home-theme-bar" class="home-theme-bar" role="group" aria-label="Choose visual theme"></div>
           </div>
-          <button id="btn-home-settings" type="button" class="btn btn-ghost btn-sm btn-full">
-            <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
-            <span class="btn-label">Soundboard, Video &amp; Settings</span>
-          </button>
+          <div class="home-footer-actions">
+            <button id="btn-home-leaderboards" type="button" class="btn btn-ghost btn-sm">
+              <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
+              <span class="btn-label">Leaderboards</span>
+            </button>
+            <button id="btn-home-settings" type="button" class="btn btn-ghost btn-sm">
+              <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
+              <span class="btn-label">Settings &amp; Audio</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -368,6 +375,10 @@
               </div>
             </div>
             <div class="lobby-actions">
+              <button id="btn-lobby-leaderboards" type="button" class="btn btn-ghost">
+                <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
+                <span class="btn-label">Leaderboards</span>
+              </button>
               <button id="btn-lobby-settings" type="button" class="btn btn-ghost">
                 <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
                 <span class="btn-label">Settings</span>
@@ -770,6 +781,10 @@
                 <svg class="ico" aria-hidden="true"><use href="#ico-logout"/></svg>
                 <span class="btn-label">No (Lobby)</span>
               </button>
+              <button id="btn-results-leaderboards" type="button" class="btn btn-secondary">
+                <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
+                <span class="btn-label">Leaderboards</span>
+              </button>
               <button id="btn-replay-showcase" type="button" class="btn btn-ghost hidden">
                 <svg class="ico" aria-hidden="true"><use href="#ico-film"/></svg>
                 <span class="btn-label">Replay Victory Video</span>
@@ -953,6 +968,41 @@
               </div>
             </div>
 
+            <div class="settings-section sync-section" id="sync-section">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-key"/></svg>
+                <span>Device Sync Code (Leaderboard Profile)</span>
+              </div>
+              <p class="muted small-inline sync-subtitle">
+                Keep private. Paste or scan on another device to share your leaderboard profile without creating an account.
+              </p>
+              <div class="sync-code-bar">
+                <code id="sync-code-display" class="sync-code-value">BB-XXXX-XXXX</code>
+                <div class="sync-code-actions">
+                  <button id="btn-sync-copy" type="button" class="btn btn-ghost btn-sm">Copy</button>
+                  <button id="btn-sync-qr" type="button" class="btn btn-ghost btn-sm">QR</button>
+                  <button id="btn-sync-copy-link" type="button" class="btn btn-ghost btn-sm">Copy Link</button>
+                </div>
+              </div>
+              <div id="sync-qr-wrap" class="sync-qr-wrap hidden">
+                <img id="sync-qr-img" alt="QR code to sync leaderboard profile" />
+                <span class="muted small-inline">Scan on your phone to link this profile.</span>
+              </div>
+              <div class="sync-link-row">
+                <input
+                  id="input-sync-code"
+                  type="text"
+                  maxlength="12"
+                  placeholder="Paste code (BB-XXXX-XXXX)"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button id="btn-sync-apply" type="button" class="btn btn-secondary btn-sm">Link Device</button>
+                <button id="btn-sync-reset" type="button" class="btn btn-ghost btn-sm">New Code</button>
+              </div>
+              <div id="sync-status-msg" class="sync-status-msg hidden" role="status"></div>
+            </div>
+
             <div class="settings-section">
               <div class="settings-section-title heading-with-ico">
                 <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-palette"/></svg>
@@ -1001,6 +1051,106 @@
                 <video id="settings-video-preview-el" controls playsinline></video>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEADERBOARDS MODAL -->
+      <div id="overlay-leaderboards" class="modal-backdrop hidden">
+        <div class="card lb-card" role="dialog" aria-modal="true" aria-labelledby="lb-modal-title">
+          <div class="settings-head">
+            <div>
+              <div class="lb-title-row">
+                <h2 id="lb-modal-title" class="heading-with-ico">
+                  <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
+                  <span>Leaderboards</span>
+                </h2>
+                <span id="lb-backend-badge" class="lb-backend-badge hidden">Cloud</span>
+              </div>
+              <p class="muted small-inline">Personal bests per category and top multiplayer winners.</p>
+            </div>
+            <div class="lb-head-actions">
+              <button id="btn-lb-sync" type="button" class="btn btn-ghost btn-sm" title="Sync leaderboard profile across devices">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-key"/></svg>
+                <span class="btn-label">Sync Device</span>
+              </button>
+              <button id="btn-lb-refresh" type="button" class="btn btn-ghost btn-sm" title="Refresh rankings" aria-label="Refresh leaderboards">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-rotate-cw"/></svg>
+                <span class="btn-label">Refresh</span>
+              </button>
+              <button id="btn-lb-close" type="button" class="btn btn-primary btn-sm">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-check"/></svg>
+                <span class="btn-label">Done</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="lb-tabs" class="lb-tabs" role="tablist" aria-label="Leaderboard modes">
+            <button type="button" class="lb-tab is-active" data-lb-tab="multiplayer_wins" role="tab" aria-selected="true">Multiplayer Wins</button>
+            <button type="button" class="lb-tab" data-lb-tab="multiplayer_score" role="tab" aria-selected="false">Multiplayer Score</button>
+            <button type="button" class="lb-tab" data-lb-tab="bots" role="tab" aria-selected="false">Solo vs Bots</button>
+            <button type="button" class="lb-tab" data-lb-tab="solo" role="tab" aria-selected="false">Solo Practice</button>
+          </div>
+
+          <div id="lb-filters" class="lb-filters">
+            <label class="lb-filter-field">
+              <span>Map</span>
+              <select id="lb-filter-map" class="lb-select">
+                <option value="all">All Maps</option>
+                <option value="standard">Standard</option>
+                <option value="tall">Tall</option>
+                <option value="wide">Wide</option>
+                <option value="ultra_tall">Ultra Tall</option>
+                <option value="ultra_wide">Ultra Wide</option>
+              </select>
+            </label>
+            <label class="lb-filter-field">
+              <span>Difficulty</span>
+              <select id="lb-filter-diff" class="lb-select">
+                <option value="all">All Difficulties</option>
+                <option value="easy">Easy</option>
+                <option value="normal">Normal</option>
+                <option value="hard">Hard</option>
+              </select>
+            </label>
+            <label class="lb-filter-field">
+              <span>Flow</span>
+              <select id="lb-filter-flow" class="lb-select">
+                <option value="all">All Flows</option>
+                <option value="down">Normal ↓</option>
+                <option value="up">Reverse ↑</option>
+                <option value="right">Right →</option>
+                <option value="left">Left ←</option>
+                <option value="chaos">Chaos</option>
+              </select>
+            </label>
+            <label id="lb-filter-powerups-wrap" class="lb-filter-field">
+              <span>Power-Ups</span>
+              <select id="lb-filter-powerups" class="lb-select">
+                <option value="all">All</option>
+                <option value="off">Off</option>
+                <option value="on">On</option>
+              </select>
+            </label>
+            <button id="btn-lb-reset" type="button" class="btn btn-ghost btn-sm lb-reset-btn">Reset</button>
+          </div>
+
+          <div class="lb-summary-bar">
+            <span id="lb-summary" class="muted small-inline">Loading...</span>
+            <span id="lb-my-rank-banner" class="lb-my-rank-banner hidden"></span>
+          </div>
+
+          <div id="lb-table-wrap" class="lb-table-wrap">
+            <table class="lb-table">
+              <thead id="lb-thead"></thead>
+              <tbody id="lb-tbody"></tbody>
+            </table>
+            <div id="lb-empty" class="lb-empty hidden">
+              <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
+              <p>No ranked matches yet for this category.</p>
+              <span class="muted small-inline">Finish a match to claim the #1 spot!</span>
+            </div>
+            <div id="lb-status" class="lb-status hidden"></div>
           </div>
         </div>
       </div>

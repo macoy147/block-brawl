@@ -103,6 +103,10 @@ export interface SetVideoMessage {
   videoId: string;
 }
 
+export interface SetProfileKeyMessage {
+  profileKey: string;
+}
+
 export interface EmoteMessage {
   emoteId: number;
 }
@@ -245,6 +249,7 @@ export interface MatchStartMessage {
 export interface JoinRoomOptions {
   name?: string;
   playerId?: string;
+  profileKey?: string;
   solo?: boolean;
   videoId?: string;
 }

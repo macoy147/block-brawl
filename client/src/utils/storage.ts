@@ -1,3 +1,5 @@
+import { generateSyncCode, normalizeSyncCode } from "@block-brawl/shared";
+
 export const STORAGE_KEYS = {
   NICKNAME: "bb_nickname",
   CLIENT_KEY: "bb_client_key",
@@ -83,8 +85,27 @@ function generateId(): string {
 
 export function getClientKey(): string {
   const existing = readLocal(STORAGE_KEYS.CLIENT_KEY);
-  if (existing && existing.length > 0) return existing;
-  const created = generateId();
+  const normalized = normalizeSyncCode(existing);
+  if (normalized) {
+    if (existing !== normalized) {
+      writeLocal(STORAGE_KEYS.CLIENT_KEY, normalized);
+    }
+    return normalized;
+  }
+  const created = generateSyncCode();
+  writeLocal(STORAGE_KEYS.CLIENT_KEY, created);
+  return created;
+}
+
+export function setClientKey(rawCode: string): string | null {
+  const normalized = normalizeSyncCode(rawCode);
+  if (!normalized) return null;
+  writeLocal(STORAGE_KEYS.CLIENT_KEY, normalized);
+  return normalized;
+}
+
+export function regenerateClientKey(): string {
+  const created = generateSyncCode();
   writeLocal(STORAGE_KEYS.CLIENT_KEY, created);
   return created;
 }

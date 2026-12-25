@@ -26,6 +26,7 @@ import {
   getTouchLabelsForFlow,
   isPowerUpId,
   normalizeRoomCode,
+  normalizeSyncCode,
   sanitizeNickname,
   type AttackBannerMessage,
   type AttackMode,
@@ -34,6 +35,10 @@ import {
   type FlowDirection,
   type FlowMode,
   type ItemSpawnMessage,
+  type LeaderboardResponse,
+  type LeaderboardScoreEntry,
+  type LeaderboardTab,
+  type LeaderboardWinsEntry,
   type MapId,
   type MatchShowcaseMessage,
   type MediaCatalog,
@@ -59,7 +64,14 @@ import {
   themeBgCss,
   type ThemeId,
 } from "./theme/themes.js";
-import { STORAGE_KEYS, getClientKey, readLocal, writeLocal } from "./utils/storage.js";
+import {
+  STORAGE_KEYS,
+  getClientKey,
+  readLocal,
+  regenerateClientKey,
+  setClientKey,
+  writeLocal,
+} from "./utils/storage.js";
 import "./styles.css";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -129,6 +141,7 @@ const inputRoomCode = $<HTMLInputElement>("input-room-code");
 const btnCreate = $<HTMLButtonElement>("btn-create");
 const btnSolo = $<HTMLButtonElement>("btn-solo");
 const btnJoin = $<HTMLButtonElement>("btn-join");
+const homeSyncBanner = $<HTMLElement>("home-sync-banner");
 const homeError = $<HTMLElement>("home-error");
 
 const lobbyRoomCode = $<HTMLElement>("lobby-room-code");
@@ -193,7 +206,10 @@ const activeEffectsStrip = $<HTMLElement>("active-effects-strip");
 const attackBanner = $<HTMLElement>("attack-banner");
 const sbFeed = $<HTMLElement>("soundboard-feed");
 const btnHomeSettings = $<HTMLButtonElement>("btn-home-settings");
+const btnHomeLeaderboards = $<HTMLButtonElement>("btn-home-leaderboards");
 const btnLobbySettings = $<HTMLButtonElement>("btn-lobby-settings");
+const btnLobbyLeaderboards = $<HTMLButtonElement>("btn-lobby-leaderboards");
+const btnResultsLeaderboards = $<HTMLButtonElement>("btn-results-leaderboards");
 const btnMatchSettings = $<HTMLButtonElement>("btn-match-settings");
 const homeThemeBar = $<HTMLElement>("home-theme-bar");
 const themePickerGrid = $<HTMLElement>("theme-picker-grid");
@@ -256,6 +272,24 @@ const flowPickSubtitle = $<HTMLElement>("flow-pick-subtitle");
 const flowPickOptions = $<HTMLElement>("flow-pick-options");
 
 const overlaySettings = $<HTMLElement>("overlay-settings");
+const overlayLeaderboards = $<HTMLElement>("overlay-leaderboards");
+const lbBackendBadge = $<HTMLElement>("lb-backend-badge");
+const btnLbSync = $<HTMLButtonElement>("btn-lb-sync");
+const btnLbRefresh = $<HTMLButtonElement>("btn-lb-refresh");
+const btnLbClose = $<HTMLButtonElement>("btn-lb-close");
+const lbTabs = $<HTMLElement>("lb-tabs");
+const lbFilterMap = $<HTMLSelectElement>("lb-filter-map");
+const lbFilterDiff = $<HTMLSelectElement>("lb-filter-diff");
+const lbFilterFlow = $<HTMLSelectElement>("lb-filter-flow");
+const lbFilterPowerUpsWrap = $<HTMLElement>("lb-filter-powerups-wrap");
+const lbFilterPowerUps = $<HTMLSelectElement>("lb-filter-powerups");
+const btnLbReset = $<HTMLButtonElement>("btn-lb-reset");
+const lbSummary = $<HTMLElement>("lb-summary");
+const lbMyRankBanner = $<HTMLElement>("lb-my-rank-banner");
+const lbThead = $<HTMLElement>("lb-thead");
+const lbTbody = $<HTMLElement>("lb-tbody");
+const lbEmpty = $<HTMLElement>("lb-empty");
+const lbStatus = $<HTMLElement>("lb-status");
 const btnSettingsDone = $<HTMLButtonElement>("btn-settings-done");
 const settingsSliderSb = $<HTMLInputElement>("settings-slider-sb");
 const settingsBtnMuteSb = $<HTMLButtonElement>("settings-btn-mute-sb");
@@ -270,6 +304,17 @@ const settingsVoiceHint = $<HTMLElement>("settings-voice-hint");
 const settingsVoicePeersSection = $<HTMLElement>("settings-voice-peers-section");
 const settingsVoicePeers = $<HTMLElement>("settings-voice-peers");
 const settingsTouchMode = $<HTMLElement>("settings-touch-mode");
+const syncSection = $<HTMLElement>("sync-section");
+const syncCodeDisplay = $<HTMLElement>("sync-code-display");
+const btnSyncCopy = $<HTMLButtonElement>("btn-sync-copy");
+const btnSyncQr = $<HTMLButtonElement>("btn-sync-qr");
+const btnSyncCopyLink = $<HTMLButtonElement>("btn-sync-copy-link");
+const syncQrWrap = $<HTMLElement>("sync-qr-wrap");
+const syncQrImg = $<HTMLImageElement>("sync-qr-img");
+const inputSyncCode = $<HTMLInputElement>("input-sync-code");
+const btnSyncApply = $<HTMLButtonElement>("btn-sync-apply");
+const btnSyncReset = $<HTMLButtonElement>("btn-sync-reset");
+const syncStatusMsg = $<HTMLElement>("sync-status-msg");
 const sbLoadoutCount = $<HTMLElement>("sb-loadout-count");
 const sbPresets = $<HTMLElement>("sb-presets");
 const btnSbClear = $<HTMLButtonElement>("btn-sb-clear");
@@ -478,33 +523,55 @@ const savedNick = readLocal(STORAGE_KEYS.NICKNAME);
 if (savedNick) inputNickname.value = savedNick;
 let pendingServerVideoId = "";
 
-// Hydrate profile from local server (survives hard refreshes & cleared browser storage on LAN)
-fetch(`/api/profile?clientKey=${encodeURIComponent(getClientKey())}`)
-  .then((r) => (r.ok ? r.json() : null))
-  .then((profile: { nickname?: string; videoId?: string; themeId?: string } | null) => {
-    if (!profile) return;
-    if (profile.nickname && !inputNickname.value.trim()) {
-      inputNickname.value = profile.nickname;
-      writeLocal(STORAGE_KEYS.NICKNAME, profile.nickname);
-    } else if (inputNickname.value.trim() && !profile.nickname) {
-      syncProfileToServer({
-        nickname: inputNickname.value.trim(),
-        videoId: selectedVideoId,
-        themeId: activeThemeId,
-      });
-    }
-    if (!readLocal(STORAGE_KEYS.VIDEO_PREF) && profile.videoId) {
-      if (mediaCatalog.videos.length > 0 || profile.videoId === VIDEO_PREF_RANDOM || profile.videoId === VIDEO_PREF_NONE) {
-        setSelectedVideo(profile.videoId, false);
-      } else {
-        pendingServerVideoId = profile.videoId;
+// Check ?sync= BEFORE calling /api/profile so a scanned Sync QR hydrates the linked profile immediately
+const startupParams = new URLSearchParams(window.location.search);
+const rawStartupSync = startupParams.get("sync");
+if (rawStartupSync !== null) {
+  const normalizedStartupSync = normalizeSyncCode(rawStartupSync);
+  startupParams.delete("sync");
+  const nextQuery = startupParams.toString();
+  const cleanUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ""}${window.location.hash}`;
+  window.history.replaceState({}, "", cleanUrl);
+  if (normalizedStartupSync) {
+    setClientKey(normalizedStartupSync);
+    homeSyncBanner.textContent = `Synced to profile ${normalizedStartupSync}`;
+    homeSyncBanner.classList.remove("hidden");
+    window.setTimeout(() => {
+      homeSyncBanner.classList.add("hidden");
+    }, 6000);
+  }
+}
+
+// Hydrate profile from server (survives hard refreshes & syncs across linked devices)
+function hydrateProfileFromServer(overrideLocal = false): Promise<void> {
+  return fetch(`/api/profile?clientKey=${encodeURIComponent(getClientKey())}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((profile: { nickname?: string; videoId?: string; themeId?: string } | null) => {
+      if (!profile) return;
+      if (profile.nickname && (overrideLocal || !inputNickname.value.trim())) {
+        inputNickname.value = profile.nickname;
+        writeLocal(STORAGE_KEYS.NICKNAME, profile.nickname);
+      } else if (inputNickname.value.trim() && !profile.nickname) {
+        syncProfileToServer({
+          nickname: inputNickname.value.trim(),
+          videoId: selectedVideoId,
+          themeId: activeThemeId,
+        });
       }
-    }
-    if (!readLocal(STORAGE_KEYS.THEME) && profile.themeId) {
-      applyTheme(resolveThemeId(profile.themeId), false, true);
-    }
-  })
-  .catch(() => {});
+      if ((overrideLocal || !readLocal(STORAGE_KEYS.VIDEO_PREF)) && profile.videoId) {
+        if (mediaCatalog.videos.length > 0 || profile.videoId === VIDEO_PREF_RANDOM || profile.videoId === VIDEO_PREF_NONE) {
+          setSelectedVideo(profile.videoId, false);
+        } else {
+          pendingServerVideoId = profile.videoId;
+        }
+      }
+      if ((overrideLocal || !readLocal(STORAGE_KEYS.THEME)) && profile.themeId) {
+        applyTheme(resolveThemeId(profile.themeId), false, true);
+      }
+    })
+    .catch(() => {});
+}
+void hydrateProfileFromServer(false);
 
 const savedTouchMode = readLocal(STORAGE_KEYS.TOUCH_MODE);
 if (savedTouchMode === "auto" || savedTouchMode === "on" || savedTouchMode === "off") {
@@ -540,6 +607,7 @@ const sceneInstance = new MatchScene({
   getRoomState: () => currentState,
   isModalOpen: () =>
     !overlaySettings.classList.contains("hidden") ||
+    !overlayLeaderboards.classList.contains("hidden") ||
     !overlayClosed.classList.contains("hidden") ||
     !overlayFlowPick.classList.contains("hidden") ||
     !overlayPodiumShowcase.classList.contains("hidden") ||
@@ -1658,10 +1726,143 @@ function openSettingsModal(): void {
     settingsVoicePeersSection.classList.add("hidden");
   }
   applyTouchUiClass();
+  renderSyncCodeUi();
   renderSoundboardPicker();
   sbSettingsHint.classList.add("hidden");
   overlaySettings.classList.remove("hidden");
 }
+
+let syncResetArmed = false;
+let syncResetTimer: number | null = null;
+let syncStatusTimer: number | null = null;
+
+function showSyncStatus(msg: string, isError = false): void {
+  syncStatusMsg.textContent = msg;
+  syncStatusMsg.classList.remove("hidden", "is-ok", "is-error");
+  syncStatusMsg.classList.add(isError ? "is-error" : "is-ok");
+  if (syncStatusTimer !== null) window.clearTimeout(syncStatusTimer);
+  syncStatusTimer = window.setTimeout(() => {
+    syncStatusTimer = null;
+    syncStatusMsg.classList.add("hidden");
+  }, 5000);
+}
+
+function getSyncUrl(code: string): string {
+  return `${lanBaseUrl}/?sync=${encodeURIComponent(code)}`;
+}
+
+async function updateSyncQr(): Promise<void> {
+  if (syncQrWrap.classList.contains("hidden")) return;
+  try {
+    syncQrImg.src = await QRCode.toDataURL(getSyncUrl(getClientKey()), {
+      width: 220,
+      margin: 1,
+      color: { dark: "#111317", light: "#ffffff" },
+    });
+  } catch {
+    // ignore QR errors
+  }
+}
+
+function resetSyncResetButton(): void {
+  syncResetArmed = false;
+  if (syncResetTimer !== null) {
+    window.clearTimeout(syncResetTimer);
+    syncResetTimer = null;
+  }
+  btnSyncReset.textContent = "New Code";
+}
+
+function renderSyncCodeUi(): void {
+  syncCodeDisplay.textContent = getClientKey();
+  resetSyncResetButton();
+  void updateSyncQr();
+}
+
+btnSyncCopy.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(getClientKey());
+    btnSyncCopy.textContent = "Copied!";
+    window.setTimeout(() => {
+      btnSyncCopy.textContent = "Copy";
+    }, 1200);
+  } catch {
+    showSyncStatus("Could not copy automatically — select the code above.", true);
+  }
+  btnSyncCopy.blur();
+});
+
+btnSyncCopyLink.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(getSyncUrl(getClientKey()));
+    btnSyncCopyLink.textContent = "Link Copied!";
+    window.setTimeout(() => {
+      btnSyncCopyLink.textContent = "Copy Link";
+    }, 1400);
+  } catch {
+    showSyncStatus("Could not copy link automatically.", true);
+  }
+  btnSyncCopyLink.blur();
+});
+
+btnSyncQr.addEventListener("click", () => {
+  const willShow = syncQrWrap.classList.contains("hidden");
+  syncQrWrap.classList.toggle("hidden", !willShow);
+  btnSyncQr.textContent = willShow ? "Hide QR" : "QR";
+  if (willShow) {
+    void updateSyncQr();
+  }
+  btnSyncQr.blur();
+});
+
+btnSyncApply.addEventListener("click", () => {
+  const code = normalizeSyncCode(inputSyncCode.value);
+  if (!code) {
+    showSyncStatus("Enter a valid Sync Code like BB-7K4M-9P2X.", true);
+    return;
+  }
+  setClientKey(code);
+  inputSyncCode.value = "";
+  renderSyncCodeUi();
+  net.sendProfileKey(code);
+  void hydrateProfileFromServer(true);
+  showSyncStatus(`Linked! Leaderboards now use ${code}.`);
+  btnSyncApply.blur();
+});
+
+inputSyncCode.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    btnSyncApply.click();
+  }
+});
+
+btnSyncReset.addEventListener("click", () => {
+  if (!syncResetArmed) {
+    syncResetArmed = true;
+    btnSyncReset.textContent = "Confirm New?";
+    if (syncResetTimer !== null) window.clearTimeout(syncResetTimer);
+    syncResetTimer = window.setTimeout(() => {
+      resetSyncResetButton();
+    }, 4000);
+    return;
+  }
+  resetSyncResetButton();
+  const next = regenerateClientKey();
+  net.sendProfileKey(next);
+  renderSyncCodeUi();
+  showSyncStatus(`Generated new profile code ${next}.`);
+  btnSyncReset.blur();
+});
+
+btnLbSync.addEventListener("click", () => {
+  closeLeaderboardsModal();
+  openSettingsModal();
+  requestAnimationFrame(() => {
+    syncSection.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  btnLbSync.blur();
+});
 
 function closeSettingsModal(): void {
   stopSettingsVideoPreview();
@@ -1690,10 +1891,351 @@ overlaySettings.addEventListener("click", (e) => {
   if (e.target === overlaySettings) closeSettingsModal();
 });
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !overlayLeaderboards.classList.contains("hidden")) {
+    closeLeaderboardsModal();
+    return;
+  }
   if (e.key === "Escape" && !overlaySettings.classList.contains("hidden")) {
     closeSettingsModal();
   }
 });
+
+// ==================== Leaderboards Modal ====================
+
+let activeLbTab: LeaderboardTab = "multiplayer_wins";
+let lbRequestSeq = 0;
+
+function syncLbFilterVisibility(): void {
+  lbTabs.querySelectorAll<HTMLButtonElement>(".lb-tab").forEach((btn) => {
+    const isActive = btn.dataset.lbTab === activeLbTab;
+    btn.classList.toggle("is-active", isActive);
+    btn.setAttribute("aria-selected", String(isActive));
+  });
+  lbFilterPowerUpsWrap.classList.toggle("hidden", activeLbTab === "solo");
+}
+
+function resetLbFilters(): void {
+  lbFilterMap.value = "all";
+  lbFilterDiff.value = "all";
+  lbFilterFlow.value = "all";
+  lbFilterPowerUps.value = "all";
+}
+
+function openLeaderboardsModal(fromResults = false): void {
+  if (fromResults && currentState) {
+    const botCount = currentState.isSoloRoom ? (currentState.botCount ?? 0) : 0;
+    const isPureSolo = (currentState.initialPlayerCount ?? 1) <= 1;
+    if (currentState.isSoloRoom && botCount > 0) {
+      activeLbTab = "bots";
+    } else if (isPureSolo) {
+      activeLbTab = "solo";
+    } else {
+      activeLbTab = "multiplayer_score";
+    }
+    lbFilterMap.value = MAP_ORDER.includes(currentState.mapId as MapId)
+      ? currentState.mapId
+      : "all";
+    lbFilterDiff.value = DIFFICULTY_ORDER.includes(currentState.difficultyId as DifficultyId)
+      ? currentState.difficultyId
+      : "all";
+    lbFilterFlow.value = FLOW_MODES.includes(currentState.flowMode as FlowMode)
+      ? currentState.flowMode
+      : "all";
+    lbFilterPowerUps.value =
+      activeLbTab === "solo" ? "all" : currentState.powerUpsEnabled ? "on" : "off";
+  } else {
+    activeLbTab = "multiplayer_wins";
+    resetLbFilters();
+  }
+  syncLbFilterVisibility();
+  overlayLeaderboards.classList.remove("hidden");
+  void fetchAndRenderLeaderboards();
+}
+
+function closeLeaderboardsModal(): void {
+  overlayLeaderboards.classList.add("hidden");
+}
+
+function renderLbCategoryTags(
+  mapId: MapId,
+  diffId: DifficultyId,
+  flowMode: FlowMode,
+  powerUpsEnabled: boolean,
+  includePowerUps: boolean,
+): HTMLElement {
+  const wrap = document.createElement("span");
+  wrap.className = "lb-cat-tags";
+  const tags = [
+    MAPS[mapId]?.label ?? mapId,
+    DIFFICULTIES[diffId]?.label ?? diffId,
+    FLOW_MODE_LABELS[flowMode]?.label ?? flowMode,
+  ];
+  if (includePowerUps) {
+    tags.push(powerUpsEnabled ? "PU On" : "PU Off");
+  }
+  for (const label of tags) {
+    const tag = document.createElement("span");
+    tag.className = "lb-tag";
+    tag.textContent = label;
+    wrap.appendChild(tag);
+  }
+  return wrap;
+}
+
+async function fetchAndRenderLeaderboards(): Promise<void> {
+  const seq = ++lbRequestSeq;
+  lbSummary.textContent = "Loading rankings...";
+  lbMyRankBanner.classList.add("hidden");
+  lbEmpty.classList.add("hidden");
+  lbStatus.classList.remove("is-error");
+  lbStatus.textContent = "Loading...";
+  lbStatus.classList.remove("hidden");
+  lbTbody.innerHTML = "";
+
+  const params = new URLSearchParams({
+    tab: activeLbTab,
+    mapId: lbFilterMap.value || "all",
+    difficultyId: lbFilterDiff.value || "all",
+    flowMode: lbFilterFlow.value || "all",
+    powerUps: activeLbTab === "solo" ? "all" : lbFilterPowerUps.value || "all",
+    limit: "50",
+    playerKey: getClientKey(),
+  });
+
+  try {
+    const res = await fetch(`/api/leaderboards?${params.toString()}`);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as LeaderboardResponse;
+    if (seq !== lbRequestSeq) return;
+
+    lbStatus.classList.add("hidden");
+    lbBackendBadge.classList.remove("hidden");
+    lbBackendBadge.textContent = data.backend === "supabase" ? "Cloud" : "LAN Local";
+    lbBackendBadge.classList.toggle("is-cloud", data.backend === "supabase");
+
+    const showCategoryCol =
+      activeLbTab !== "multiplayer_wins" &&
+      (lbFilterMap.value === "all" ||
+        lbFilterDiff.value === "all" ||
+        lbFilterFlow.value === "all" ||
+        (activeLbTab !== "solo" && lbFilterPowerUps.value === "all"));
+
+    lbThead.innerHTML = "";
+    const headRow = document.createElement("tr");
+    const addTh = (label: string, cls = "") => {
+      const th = document.createElement("th");
+      th.textContent = label;
+      if (cls) th.className = cls;
+      headRow.appendChild(th);
+    };
+
+    if (activeLbTab === "multiplayer_wins") {
+      addTh("Rank");
+      addTh("Player");
+      addTh("Wins", "num");
+      addTh("Win %", "num lb-col-opt");
+      addTh("Matches", "num lb-col-opt");
+      addTh("Best Score", "num");
+      addTh("Rows Sent", "num lb-col-opt");
+    } else {
+      addTh("Rank");
+      addTh("Player");
+      if (showCategoryCol) addTh("Category", "lb-col-opt");
+      addTh("Score", "num");
+      addTh("Lines", "num");
+      if (activeLbTab !== "solo") addTh("Sent", "num lb-col-opt");
+      addTh("Time", "num lb-col-opt");
+    }
+    lbThead.appendChild(headRow);
+
+    lbSummary.textContent =
+      data.totalPlayers === 0
+        ? "No ranked players yet"
+        : `${data.totalPlayers} ${data.totalPlayers === 1 ? "player" : "players"} ranked`;
+
+    if (data.myEntry) {
+      lbMyRankBanner.classList.remove("hidden");
+      if (activeLbTab === "multiplayer_wins") {
+        const me = data.myEntry as LeaderboardWinsEntry;
+        lbMyRankBanner.textContent = `Your Rank: #${me.rank} · ${me.wins} ${me.wins === 1 ? "win" : "wins"}`;
+      } else {
+        const me = data.myEntry as LeaderboardScoreEntry;
+        lbMyRankBanner.textContent = `Your Best: #${me.rank} · ${me.score.toLocaleString()} pts`;
+      }
+    }
+
+    if (data.entries.length === 0) {
+      lbEmpty.classList.remove("hidden");
+      return;
+    }
+
+    lbTbody.innerHTML = "";
+    if (activeLbTab === "multiplayer_wins") {
+      for (const entry of data.entries as LeaderboardWinsEntry[]) {
+        const tr = document.createElement("tr");
+        if (entry.isMe) tr.classList.add("lb-row-me");
+
+        const tdRank = document.createElement("td");
+        const pill = document.createElement("span");
+        pill.className = `rank-pill rank-${Math.min(entry.rank, 4)}`;
+        pill.textContent = formatOrdinal(entry.rank);
+        tdRank.appendChild(pill);
+
+        const tdName = document.createElement("td");
+        const nameWrap = document.createElement("span");
+        nameWrap.className = "lb-player-cell";
+        nameWrap.textContent = entry.nickname;
+        if (entry.isMe) {
+          const you = document.createElement("span");
+          you.className = "badge-you";
+          you.textContent = "(you)";
+          nameWrap.appendChild(you);
+        }
+        tdName.appendChild(nameWrap);
+
+        const tdWins = document.createElement("td");
+        tdWins.className = "num results-score";
+        tdWins.textContent = String(entry.wins);
+
+        const tdWinRate = document.createElement("td");
+        tdWinRate.className = "num lb-col-opt";
+        tdWinRate.textContent = `${entry.winRate}%`;
+
+        const tdMatches = document.createElement("td");
+        tdMatches.className = "num lb-col-opt";
+        tdMatches.textContent = String(entry.matchesPlayed);
+
+        const tdBest = document.createElement("td");
+        tdBest.className = "num";
+        tdBest.textContent = entry.bestScore.toLocaleString();
+
+        const tdSent = document.createElement("td");
+        tdSent.className = "num lb-col-opt";
+        tdSent.textContent = String(entry.totalRowsSent);
+
+        tr.append(tdRank, tdName, tdWins, tdWinRate, tdMatches, tdBest, tdSent);
+        lbTbody.appendChild(tr);
+      }
+    } else {
+      for (const entry of data.entries as LeaderboardScoreEntry[]) {
+        const tr = document.createElement("tr");
+        if (entry.isMe) tr.classList.add("lb-row-me");
+
+        const tdRank = document.createElement("td");
+        const pill = document.createElement("span");
+        pill.className = `rank-pill rank-${Math.min(entry.rank, 4)}`;
+        pill.textContent = formatOrdinal(entry.rank);
+        tdRank.appendChild(pill);
+
+        const tdName = document.createElement("td");
+        const nameWrap = document.createElement("span");
+        nameWrap.className = "lb-player-cell";
+        nameWrap.textContent = entry.nickname;
+        if (entry.isMe) {
+          const you = document.createElement("span");
+          you.className = "badge-you";
+          you.textContent = "(you)";
+          nameWrap.appendChild(you);
+        }
+        tdName.appendChild(nameWrap);
+
+        tr.append(tdRank, tdName);
+
+        if (showCategoryCol) {
+          const tdCat = document.createElement("td");
+          tdCat.className = "lb-col-opt";
+          tdCat.appendChild(
+            renderLbCategoryTags(
+              entry.mapId,
+              entry.difficultyId,
+              entry.flowMode,
+              entry.powerUpsEnabled,
+              activeLbTab !== "solo",
+            ),
+          );
+          tr.appendChild(tdCat);
+        }
+
+        const tdScore = document.createElement("td");
+        tdScore.className = "num results-score";
+        tdScore.textContent = entry.score.toLocaleString();
+
+        const tdLines = document.createElement("td");
+        tdLines.className = "num";
+        tdLines.textContent = String(entry.linesCleared);
+
+        tr.append(tdScore, tdLines);
+
+        if (activeLbTab !== "solo") {
+          const tdSent = document.createElement("td");
+          tdSent.className = "num lb-col-opt";
+          tdSent.textContent = String(entry.rowsSent);
+          tr.appendChild(tdSent);
+        }
+
+        const tdTime = document.createElement("td");
+        tdTime.className = "num lb-col-opt";
+        tdTime.textContent = formatDuration(entry.survivalMs);
+        tr.appendChild(tdTime);
+
+        lbTbody.appendChild(tr);
+      }
+    }
+  } catch {
+    if (seq !== lbRequestSeq) return;
+    lbSummary.textContent = "Unavailable";
+    lbStatus.textContent = "Could not load leaderboards right now. Please try again.";
+    lbStatus.classList.add("is-error");
+    lbStatus.classList.remove("hidden");
+  }
+}
+
+btnHomeLeaderboards.addEventListener("click", () => {
+  openLeaderboardsModal(false);
+  btnHomeLeaderboards.blur();
+});
+btnLobbyLeaderboards.addEventListener("click", () => {
+  openLeaderboardsModal(false);
+  btnLobbyLeaderboards.blur();
+});
+btnResultsLeaderboards.addEventListener("click", () => {
+  openLeaderboardsModal(true);
+  btnResultsLeaderboards.blur();
+});
+btnLbClose.addEventListener("click", () => {
+  closeLeaderboardsModal();
+  btnLbClose.blur();
+});
+btnLbRefresh.addEventListener("click", () => {
+  void fetchAndRenderLeaderboards();
+  btnLbRefresh.blur();
+});
+btnLbReset.addEventListener("click", () => {
+  resetLbFilters();
+  void fetchAndRenderLeaderboards();
+  btnLbReset.blur();
+});
+overlayLeaderboards.addEventListener("click", (e) => {
+  if (e.target === overlayLeaderboards) closeLeaderboardsModal();
+});
+lbTabs.querySelectorAll<HTMLButtonElement>(".lb-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.lbTab as LeaderboardTab | undefined;
+    if (!tab || tab === activeLbTab) return;
+    activeLbTab = tab;
+    if (tab === "solo") lbFilterPowerUps.value = "all";
+    syncLbFilterVisibility();
+    void fetchAndRenderLeaderboards();
+    btn.blur();
+  });
+});
+for (const sel of [lbFilterMap, lbFilterDiff, lbFilterFlow, lbFilterPowerUps]) {
+  sel.addEventListener("change", () => {
+    void fetchAndRenderLeaderboards();
+  });
+}
 
 function showScreen(name: ScreenName): void {
   const changed = currentScreen !== name;

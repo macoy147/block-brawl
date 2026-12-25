@@ -16,6 +16,49 @@ export const GAME_TITLE = "Block Brawl";
 export const ROOM_NAME = "brawl";
 export const MAX_PLAYERS = 8;
 export const PLAYER_ID_MAX_LEN = 64;
+export const SYNC_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export function normalizeSyncCode(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  let cleaned = raw.trim().toUpperCase().replace(/[\s-]+/g, "");
+  if (cleaned.length === 10 && cleaned.startsWith("BB")) {
+    cleaned = cleaned.slice(2);
+  }
+  if (cleaned.length !== 8) return "";
+  for (let i = 0; i < cleaned.length; i++) {
+    if (!SYNC_CODE_ALPHABET.includes(cleaned[i])) return "";
+  }
+  return `BB-${cleaned.slice(0, 4)}-${cleaned.slice(4, 8)}`;
+}
+
+export function isValidSyncCode(raw: unknown): boolean {
+  return normalizeSyncCode(raw).length > 0;
+}
+
+export function generateSyncCode(randomIndex?: (max: number) => number): string {
+  const len = SYNC_CODE_ALPHABET.length; // 32
+  let chars = "";
+  if (randomIndex) {
+    for (let i = 0; i < 8; i++) {
+      chars += SYNC_CODE_ALPHABET[randomIndex(len) % len];
+    }
+  } else if (
+    typeof globalThis.crypto !== "undefined" &&
+    typeof globalThis.crypto.getRandomValues === "function"
+  ) {
+    const bytes = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < 8; i++) {
+      // 32 divides 256 evenly: zero modulo bias
+      chars += SYNC_CODE_ALPHABET[bytes[i] & 31];
+    }
+  } else {
+    for (let i = 0; i < 8; i++) {
+      chars += SYNC_CODE_ALPHABET[Math.floor(Math.random() * len)];
+    }
+  }
+  return `BB-${chars.slice(0, 4)}-${chars.slice(4, 8)}`;
+}
 
 export function sanitizeNickname(raw: unknown, fallback = "Player"): string {
   const cleaned = String(raw ?? "")

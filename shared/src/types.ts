@@ -144,3 +144,78 @@ export interface BoardSnapshot {
   elapsedMatchMs: number;
   pendingGarbage: PendingGarbageEntry[];
 }
+
+export type LeaderboardMode = "solo" | "bots" | "multiplayer";
+export type LeaderboardTab = "multiplayer_wins" | "multiplayer_score" | "bots" | "solo";
+
+export interface LeaderboardRunInput {
+  matchId: string;
+  playerKey: string;
+  nickname: string;
+  mode: LeaderboardMode;
+  mapId: MapId;
+  difficultyId: DifficultyId;
+  attackMode: AttackMode;
+  flowMode: FlowMode;
+  powerUpsEnabled: boolean;
+  botCount: number;
+  playerCount: number;
+  score: number;
+  linesCleared: number;
+  rowsSent: number;
+  placement: number;
+  won: boolean;
+  survivalMs: number;
+  createdAt?: string;
+}
+
+export interface LeaderboardScoreEntry {
+  rank: number;
+  isMe: boolean;
+  nickname: string;
+  score: number;
+  linesCleared: number;
+  rowsSent: number;
+  survivalMs: number;
+  placement: number;
+  won: boolean;
+  mapId: MapId;
+  difficultyId: DifficultyId;
+  flowMode: FlowMode;
+  powerUpsEnabled: boolean;
+  botCount: number;
+  playerCount: number;
+  createdAt: string;
+}
+
+export interface LeaderboardWinsEntry {
+  rank: number;
+  isMe: boolean;
+  nickname: string;
+  wins: number;
+  matchesPlayed: number;
+  winRate: number;
+  bestScore: number;
+  totalRowsSent: number;
+  totalLines: number;
+  lastPlayedAt: string;
+}
+
+export interface LeaderboardQueryFilters {
+  tab: LeaderboardTab;
+  mapId?: MapId | "all";
+  difficultyId?: DifficultyId | "all";
+  flowMode?: FlowMode | "all";
+  powerUps?: "all" | "on" | "off";
+  limit?: number;
+  playerKey?: string;
+}
+
+export interface LeaderboardResponse {
+  ok: true;
+  backend: "supabase" | "local";
+  tab: LeaderboardTab;
+  entries: LeaderboardScoreEntry[] | LeaderboardWinsEntry[];
+  myEntry: LeaderboardScoreEntry | LeaderboardWinsEntry | null;
+  totalPlayers: number;
+}

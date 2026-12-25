@@ -35,6 +35,7 @@ import {
 } from "@block-brawl/shared";
 import {
   STORAGE_KEYS,
+  getClientKey,
   getPlayerIdForRoom,
   getTabPlayerId,
   readSession,
@@ -228,7 +229,12 @@ export class NetworkClient {
     this.serverCloseReason = "";
     this.recovering = false;
     const playerId = getTabPlayerId();
-    const room = await this.sdk.create(ROOM_NAME, { name, playerId, videoId });
+    const room = await this.sdk.create(ROOM_NAME, {
+      name,
+      playerId,
+      profileKey: getClientKey(),
+      videoId,
+    });
     rememberRoomIdentity(room.roomId, playerId);
     this.lastJoinParams = { roomCode: room.roomId, name, videoId, isSolo: false };
     this.attachRoom(room, events);
@@ -241,7 +247,13 @@ export class NetworkClient {
     this.serverCloseReason = "";
     this.recovering = false;
     const playerId = getTabPlayerId();
-    const room = await this.sdk.create(ROOM_NAME, { name, solo: true, playerId, videoId });
+    const room = await this.sdk.create(ROOM_NAME, {
+      name,
+      solo: true,
+      playerId,
+      profileKey: getClientKey(),
+      videoId,
+    });
     rememberRoomIdentity(room.roomId, playerId);
     this.lastJoinParams = { roomCode: room.roomId, name, videoId, isSolo: true };
     this.attachRoom(room, events);
@@ -260,7 +272,12 @@ export class NetworkClient {
     this.recovering = false;
     const normalizedCode = normalizeRoomCode(code);
     const playerId = getPlayerIdForRoom(normalizedCode);
-    const room = await this.sdk.joinById(normalizedCode, { name, playerId, videoId });
+    const room = await this.sdk.joinById(normalizedCode, {
+      name,
+      playerId,
+      profileKey: getClientKey(),
+      videoId,
+    });
     rememberRoomIdentity(room.roomId, playerId);
     this.lastJoinParams = { roomCode: room.roomId, name, videoId, isSolo: false };
     this.attachRoom(room, events);
@@ -593,6 +610,10 @@ export class NetworkClient {
   sendSetVideo(videoId: string): void {
     const msg: SetVideoMessage = { videoId };
     this.room?.send("set_video", msg);
+  }
+
+  sendProfileKey(profileKey: string): void {
+    this.room?.send("set_profile_key", { profileKey });
   }
 
   sendEmote(emoteId: number): void {

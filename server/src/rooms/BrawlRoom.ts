@@ -1,5 +1,5 @@
 import { Room, type Client } from "colyseus";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
   ATTACK_MODES,
   BoardEngine,
@@ -53,6 +53,8 @@ import {
   type GarbageIncomingMessage,
   type ItemSpawnMessage,
   type JoinRoomOptions,
+  type LeaderboardMode,
+  type LeaderboardRunInput,
   type LockAckMessage,
   type MapId,
   type MatchShowcaseMessage,
@@ -67,6 +69,7 @@ import {
   type PowerUpId,
   type ReadyMessage,
   type ReplacePowerUpMessage,
+  type SetProfileKeyMessage,
   type SetTargetMessage,
   type SetVideoMessage,
   type SoundboardMessage,
@@ -87,6 +90,7 @@ import {
 } from "../schema/BrawlRoomState.js";
 import { getMediaCatalog } from "../mediaCatalog.js";
 import { BotController } from "../bot/BotController.js";
+import { leaderboardStore } from "../leaderboardStore.js";
 
 const BOT_NAMES = [
   "Bot Nova",
@@ -168,6 +172,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   private engines = new Map<string, BoardEngine>();
   private lastGarbageSigs = new Map<string, string>();
   private matchVideos = new Map<string, VideoClip | null>();
+  private profileKeys = new Map<string, string>();
   private lastPlayerVotes = new Map<
     string,
     {
@@ -216,6 +221,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   private flowPickShortened = false;
   private flowPauseStartedAt = 0;
   private fixedTestSeed: number | null = null;
+  private currentMatchId = "";
 
   private generateCode(): string {
     let code = "";
@@ -505,6 +511,15 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       }
     });
 
+    this.onMessage<SetProfileKeyMessage>("set_profile_key", (client, msg) => {
+      const player = this.state.players.get(client.sessionId);
+      if (!player) return;
+      const key = this.sanitizeProfileKey(msg?.profileKey);
+      if (key) {
+        this.profileKeys.set(player.playerId, key);
+      }
+    });
+
     this.onMessage<EmoteMessage>("emote", (client, msg) => {
       if (this.state.phase !== "playing") return;
       const player = this.state.players.get(client.sessionId);
@@ -625,6 +640,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       }
 
       this.cancelForfeitTimer(existing.playerId);
+      const returningProfileKey = this.sanitizeProfileKey(options?.profileKey);
+      if (returningProfileKey) {
+        this.profileKeys.set(existing.playerId, returningProfileKey);
+      }
       const rebound = this.rebindParticipantSession(
         existing.sessionId,
         client.sessionId,
@@ -696,6 +715,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     const player = new PlayerState();
     player.sessionId = client.sessionId;
     player.playerId = assignedPlayerId;
+    const newProfileKey = this.sanitizeProfileKey(options?.profileKey);
+    if (newProfileKey) {
+      this.profileKeys.set(assignedPlayerId, newProfileKey);
+    }
     player.name = sanitizedName;
     player.colorIndex = colorIndex % MAX_PLAYERS;
     player.seatIndex = this.nextSeatIndex++;
@@ -817,6 +840,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
     // In lobby/voting remove cleanly
     this.cancelForfeitTimer(player.playerId);
+    this.profileKeys.delete(player.playerId);
     this.state.players.delete(client.sessionId);
     this.engines.delete(client.sessionId);
     this.lastGarbageSigs.delete(client.sessionId);
@@ -834,6 +858,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     this.clearAllForfeitTimers();
     this.botControllers.clear();
     this.lastGarbageSigs.clear();
+    this.profileKeys.clear();
     activeRooms.delete(this);
     await this.presence.srem(ROOM_CODES_CHANNEL, this.roomId);
   }
@@ -843,6 +868,11 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   }
 
   private normalizePlayerId(raw: unknown): string {
+    if (typeof raw !== "string") return "";
+    return raw.trim().slice(0, PLAYER_ID_MAX_LEN);
+  }
+
+  private sanitizeProfileKey(raw: unknown): string {
     if (typeof raw !== "string") return "";
     return raw.trim().slice(0, PLAYER_ID_MAX_LEN);
   }
@@ -1421,6 +1451,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   private startMatch(): void {
     if (this.state.phase !== "countdown" || this.state.countdownKind !== "start") return;
     const now = Date.now();
+    this.currentMatchId = randomUUID();
     this.state.phase = "playing";
     this.state.countdownKind = "";
     this.state.flowTriggerReason = "";
@@ -2076,6 +2107,45 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       this.broadcast("match_showcase", showcase);
     }
 
+    const leaderboardMode: LeaderboardMode =
+      this.isSoloRoom && this.state.botCount > 0
+        ? "bots"
+        : isSolo
+          ? "solo"
+          : "multiplayer";
+    const matchId = this.currentMatchId || randomUUID();
+    const runs: LeaderboardRunInput[] = [];
+    for (const p of allPlayers) {
+      if (p.isBot || !p.playerId) continue;
+      if (leaderboardMode === "solo" && p.score <= 0 && p.linesCleared <= 0) continue;
+      const leaderboardKey = this.profileKeys.get(p.playerId) || p.playerId;
+      runs.push({
+        matchId,
+        playerKey: leaderboardKey,
+        nickname: p.name,
+        mode: leaderboardMode,
+        mapId: this.state.mapId as MapId,
+        difficultyId: this.state.difficultyId as DifficultyId,
+        attackMode: this.state.attackMode as AttackMode,
+        flowMode: this.state.flowMode as FlowMode,
+        powerUpsEnabled: Boolean(this.state.powerUpsEnabled),
+        botCount: this.isSoloRoom ? this.state.botCount : 0,
+        playerCount: this.state.initialPlayerCount,
+        score: p.score,
+        linesCleared: p.linesCleared,
+        rowsSent: p.rowsSent,
+        placement: p.placement || 1,
+        won: Boolean(winner && winner.sessionId === p.sessionId),
+        survivalMs: p.survivalMs,
+      });
+    }
+    runs.sort((a, b) => b.score - a.score);
+    if (runs.length > 0) {
+      void leaderboardStore.recordMatchRuns(runs).catch((err) => {
+        console.error("[leaderboard] failed to record match:", err);
+      });
+    }
+
     this.setPhaseTimer(effectivePlayAgainMs, () => {
       if (this.allConnectedVotedPlayAgain()) {
         this.resolvePlayAgainAction();
@@ -2133,6 +2203,8 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       if (!p.connected) toRemove.push(sid);
     });
     for (const sid of toRemove) {
+      const removed = this.state.players.get(sid);
+      if (removed) this.profileKeys.delete(removed.playerId);
       this.state.players.delete(sid);
     }
 
