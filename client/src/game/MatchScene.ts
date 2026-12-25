@@ -51,8 +51,13 @@ export interface OpponentView {
   name: string;
   colorIndex: number;
   seatIndex: number;
+  isBot: boolean;
   connected: boolean;
   alive: boolean;
+  score: number;
+  rowsSent: number;
+  linesCleared: number;
+  inDanger: boolean;
   targetId: string;
   boardCells: string;
   activeType: string;
@@ -195,8 +200,11 @@ export class MatchScene extends Phaser.Scene {
   private holdLabel!: Phaser.GameObjects.Text;
   private nextLabel!: Phaser.GameObjects.Text;
   private myHeaderLabel!: Phaser.GameObjects.Text;
+  private myYouBadgeText!: Phaser.GameObjects.Text;
   private flowBadgeText!: Phaser.GameObjects.Text;
+  private statsLabel!: Phaser.GameObjects.Text;
   private statsText!: Phaser.GameObjects.Text;
+  private myWarnCountText!: Phaser.GameObjects.Text;
   private clearCallout!: Phaser.GameObjects.Text;
   private clearCalloutUntil = 0;
   private rowClearEffects: RowClearEffect[] = [];
@@ -208,6 +216,7 @@ export class MatchScene extends Phaser.Scene {
 
   private oppNameTexts: Phaser.GameObjects.Text[] = [];
   private oppTagTexts: Phaser.GameObjects.Text[] = [];
+  private oppStatTexts: Phaser.GameObjects.Text[] = [];
   private oppEmoteTexts: Phaser.GameObjects.Text[] = [];
   private oppOverlayTexts: Phaser.GameObjects.Text[] = [];
   private garbageTagTexts: Phaser.GameObjects.Text[] = [];
@@ -244,9 +253,33 @@ export class MatchScene extends Phaser.Scene {
     this.holdLabel.setText("HOLD");
     this.nextLabel = makeLabel(10, tc.textMuted);
     this.nextLabel.setText("NEXT");
-    this.myHeaderLabel = makeLabel(12, tc.textPrimary);
+    this.myHeaderLabel = makeLabel(13, tc.textPrimary);
+    this.myYouBadgeText = this.add
+      .text(0, 0, "YOU", {
+        fontFamily,
+        fontSize: "9px",
+        color: "#ffffff",
+        fontStyle: "bold",
+        backgroundColor: "#e11d48",
+        padding: { x: 5, y: 1 },
+      })
+      .setVisible(false);
     this.flowBadgeText = makeLabel(10, tc.accentText).setOrigin(1, 0);
-    this.statsText = makeLabel(11, tc.textStats, false);
+    this.statsLabel = makeLabel(10, tc.textMuted);
+    this.statsLabel.setText("STATS");
+    this.statsText = makeLabel(10, tc.textStats, false);
+    this.myWarnCountText = this.add
+      .text(0, 0, "", {
+        fontFamily,
+        fontSize: "10px",
+        color: "#ffffff",
+        fontStyle: "bold",
+        backgroundColor: "#ef4444",
+        padding: { x: 4, y: 1 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(12)
+      .setVisible(false);
     this.clearCallout = makeLabel(13, tc.textPrimary).setOrigin(0.5, 0.5).setDepth(15);
     this.flowBannerText = this.add
       .text(0, 0, "", {
@@ -289,6 +322,7 @@ export class MatchScene extends Phaser.Scene {
     for (let i = 0; i < 7; i++) {
       this.oppNameTexts.push(makeLabel(11, tc.textPrimary));
       this.oppTagTexts.push(makeLabel(9, tc.dangerText).setOrigin(1, 0));
+      this.oppStatTexts.push(makeLabel(9, tc.textMuted, false));
       this.oppEmoteTexts.push(
         this.add
           .text(0, 0, "", {
@@ -1004,13 +1038,29 @@ export class MatchScene extends Phaser.Scene {
           if (!statusId) statusId = fallbackId;
         }
       }
+      const mapCols = MAPS[this.mapId].cols;
+      let inDanger = false;
+      if (p.alive && p.boardCells && p.boardCells.length >= mapCols * 4) {
+        const dangerLen = mapCols * 4;
+        for (let k = 0; k < dangerLen; k++) {
+          if (p.boardCells[k] !== ".") {
+            inDanger = true;
+            break;
+          }
+        }
+      }
       list.push({
         sessionId: sid,
         name: p.name,
         colorIndex: p.colorIndex,
         seatIndex: p.seatIndex,
+        isBot: Boolean(p.isBot),
         connected: p.connected,
         alive: p.alive,
+        score: p.score ?? 0,
+        rowsSent: p.rowsSent ?? 0,
+        linesCleared: p.linesCleared ?? 0,
+        inDanger,
         targetId: p.targetId,
         boardCells: p.boardCells,
         activeType: p.activeType,
@@ -1158,8 +1208,11 @@ export class MatchScene extends Phaser.Scene {
     this.holdLabel.setVisible(false);
     this.nextLabel.setVisible(false);
     this.myHeaderLabel.setVisible(false);
+    this.myYouBadgeText.setVisible(false);
     this.flowBadgeText.setVisible(false);
+    this.statsLabel.setVisible(false);
     this.statsText.setVisible(false);
+    this.myWarnCountText.setVisible(false);
     this.clearCallout.setVisible(false);
     this.flowBannerText.setVisible(false);
     this.countdownText.setVisible(false);
@@ -1168,6 +1221,7 @@ export class MatchScene extends Phaser.Scene {
     for (let i = 0; i < 7; i++) {
       this.oppNameTexts[i].setVisible(false);
       this.oppTagTexts[i].setVisible(false);
+      this.oppStatTexts[i].setVisible(false);
       this.oppEmoteTexts[i].setVisible(false);
       this.oppOverlayTexts[i].setVisible(false);
     }
@@ -1222,7 +1276,7 @@ export class MatchScene extends Phaser.Scene {
     }
 
     // --- OWN BOARD ---
-    this.renderOwnBoard(layout, me, serverNow, diff.nextCount, map.cols, map.rows, flow);
+    this.renderOwnBoard(layout, me, serverNow, diff.nextCount, map.cols, map.rows, flow, state.matchStartedAt || 0);
 
     // --- COUNTDOWN ---
     if (this.phase === "countdown") {
@@ -1303,10 +1357,28 @@ export class MatchScene extends Phaser.Scene {
         g.lineStyle(2, tc.targetColor, 1);
       } else if (isTargetingMe) {
         g.lineStyle(2, tc.incomingTargetColor, 0.9);
+      } else if (opp.alive && opp.inDanger) {
+        const dangerPulse = 0.45 + Math.sin(performance.now() * 0.012) * 0.35;
+        g.lineStyle(1.8, 0xef4444, dangerPulse);
       } else {
         g.lineStyle(cardStrokeW, tc.borderColor, 1);
       }
       g.strokeRoundedRect(slot.card.x, slot.card.y, slot.card.w, slot.card.h, tc.cardCornerRadius);
+
+      // Corner target reticle brackets on active target
+      if (isMyTarget) {
+        const br = 7;
+        const c = slot.card;
+        g.lineStyle(2.2, tc.targetColor, 1);
+        g.lineBetween(c.x - 1, c.y + br, c.x - 1, c.y - 1);
+        g.lineBetween(c.x - 1, c.y - 1, c.x + br, c.y - 1);
+        g.lineBetween(c.x + c.w + 1 - br, c.y - 1, c.x + c.w + 1, c.y - 1);
+        g.lineBetween(c.x + c.w + 1, c.y - 1, c.x + c.w + 1, c.y + br);
+        g.lineBetween(c.x - 1, c.y + c.h + 1 - br, c.x - 1, c.y + c.h + 1);
+        g.lineBetween(c.x - 1, c.y + c.h + 1, c.x + br, c.y + c.h + 1);
+        g.lineBetween(c.x + c.w + 1 - br, c.y + c.h + 1, c.x + c.w + 1, c.y + c.h + 1);
+        g.lineBetween(c.x + c.w + 1, c.y + c.h + 1, c.x + c.w + 1, c.y + c.h + 1 - br);
+      }
 
       // Header color swatch + name
       const pColor = PLAYER_COLORS[opp.colorIndex % PLAYER_COLORS.length];
@@ -1380,12 +1452,12 @@ export class MatchScene extends Phaser.Scene {
       // Opponent warning bar
       this.renderWarningBar(slot.warningBar, opp.pendingGarbage, map.rows, serverNow, flow);
 
-      // Opponent board background & grid
+      // Opponent board background & quiet grid
       const b = slot.board;
       const cs = slot.cellSize;
       g.fillStyle(tc.boardBg, 1);
       g.fillRect(b.x, b.y, b.w, b.h);
-      g.lineStyle(1, tc.gridColor, tc.gridAlpha * 0.8);
+      g.lineStyle(1, tc.gridColor, tc.gridAlpha * 0.52);
       for (let c = 1; c < visDims.cols; c++) {
         g.lineBetween(b.x + c * cs, b.y, b.x + c * cs, b.y + b.h);
       }
@@ -1513,6 +1585,21 @@ export class MatchScene extends Phaser.Scene {
           text: "DC",
         })
           .setPosition(b.x + b.w / 2, b.y + 12)
+          .setVisible(true);
+      }
+
+      // Live mini-stats footer on desktop opponent cards
+      if (slot.footer.h > 0) {
+        const statLine =
+          slot.footer.w >= 118
+            ? `${opp.score.toLocaleString()} pts · ${opp.rowsSent} sent`
+            : `${opp.score.toLocaleString()} pts`;
+        this.syncText(this.oppStatTexts[i], {
+          fontSize: "9px",
+          color: opp.alive ? tc.textMuted : tc.textDim,
+          text: statLine,
+        })
+          .setPosition(slot.footer.x, slot.footer.y)
           .setVisible(true);
       }
     }
@@ -1870,6 +1957,7 @@ export class MatchScene extends Phaser.Scene {
     mapCols: number,
     mapRows: number,
     flow: FlowDirection,
+    matchStartedAt: number,
   ): void {
     const g = this.g;
     const tc = this.theme.canvas;
@@ -1880,13 +1968,16 @@ export class MatchScene extends Phaser.Scene {
     const cs = layout.myCellSize;
     const calloutShowing = performance.now() < this.clearCalloutUntil;
     const myMods = this.getMyActiveModifiers(serverNow);
+    const myPlayerColor = me
+      ? PLAYER_COLORS[me.colorIndex % PLAYER_COLORS.length]
+      : "#3b82f6";
+    const myPlayerColorInt = hexToInt(myPlayerColor);
 
     const showFlowBadge = !calloutShowing && (this.flowMode === "chaos" || flow !== "down");
-    // My header above board
+    // My header above board (+ prominent YOU badge)
     if (me) {
-      const pColor = PLAYER_COLORS[me.colorIndex % PLAYER_COLORS.length];
-      g.fillStyle(hexToInt(pColor), 1);
-      g.fillRect(b.x, b.y - (layout.isCompact ? 13 : 16), layout.isCompact ? 8 : 10, layout.isCompact ? 8 : 10);
+      g.fillStyle(myPlayerColorInt, 1);
+      g.fillRect(b.x, b.y - (layout.isCompact ? 13 : 17), layout.isCompact ? 8 : 10, layout.isCompact ? 8 : 10);
       const maxOwnName = showFlowBadge
         ? b.w < 190
           ? 7
@@ -1898,14 +1989,29 @@ export class MatchScene extends Phaser.Scene {
         me.name.length > maxOwnName ? `${me.name.slice(0, maxOwnName - 1)}…` : me.name;
       this.syncText(this.myHeaderLabel, {
         color: tc.textPrimary,
-        fontSize: layout.isCompact ? "10px" : "12px",
+        fontSize: layout.isCompact ? "10px" : "13px",
         text: displayName,
       })
-        .setPosition(b.x + (layout.isCompact ? 12 : 15), b.y - (layout.isCompact ? 15 : 19))
+        .setPosition(b.x + (layout.isCompact ? 12 : 15), b.y - (layout.isCompact ? 15 : 21))
         .setVisible(!calloutShowing);
+      let afterNameX = this.myHeaderLabel.x + this.myHeaderLabel.width + 6;
+      if (!calloutShowing) {
+        const badgeLimitX = showFlowBadge ? b.x + b.w - 64 : b.x + b.w - 4;
+        if (afterNameX + 26 <= badgeLimitX) {
+          this.syncText(this.myYouBadgeText, {
+            text: "YOU",
+            color: "#ffffff",
+            bg: myPlayerColor,
+            fontSize: layout.isCompact ? "8px" : "9px",
+          })
+            .setPosition(afterNameX, b.y - (layout.isCompact ? 14 : 18))
+            .setVisible(true);
+          afterNameX += this.myYouBadgeText.width + 6;
+        }
+      }
       if (!this.isSolo && !calloutShowing && me.voiceJoined) {
-        const dotX = this.myHeaderLabel.x + this.myHeaderLabel.width + 8;
-        const dotY = b.y - (layout.isCompact ? 9 : 11);
+        const dotX = afterNameX + 3;
+        const dotY = b.y - (layout.isCompact ? 9 : 12);
         const limitX = showFlowBadge ? b.x + b.w - 64 : b.x + b.w - 6;
         if (dotX <= limitX) {
           this.drawVoiceDot(dotX, dotY, layout.isCompact ? 2.8 : 3.4, me.voiceMuted, me.voiceSpeaking);
@@ -1985,30 +2091,66 @@ export class MatchScene extends Phaser.Scene {
       this.drawPowerUpIcon("hold_lock", hcx, hcy, iconSz, hasHoldRejectBurst ? 0xffffff : 0xfb923c, 1);
     }
 
-    // Compact stats box
-    if (layout.isHorizontal) {
+    // Structured stats panel (boxed on all non-compact layouts)
+    if (!layout.isCompact || layout.isHorizontal) {
       drawSideBox(layout.myStats);
     }
     if (engine) {
-      const lines = layout.isCompact
-        ? [
-            `L ${engine.linesCleared}`,
-            this.isSolo ? `S ${engine.score}` : `A ${engine.rowsSent}`,
-          ]
-        : [
-            `LINES  ${engine.linesCleared}`,
-            this.isSolo ? `SCORE  ${engine.score}` : `SENT   ${engine.rowsSent}`,
-          ];
-      if (engine.b2bActive) lines.push("B2B");
-      if (engine.comboCount >= 2) lines.push(layout.isCompact ? `${engine.comboCount}x` : `COMBO  ${engine.comboCount}`);
+      const elapsedMs =
+        this.phase === "countdown" && this.countdownKind !== "flow"
+          ? 0
+          : Math.max(0, serverNow - (matchStartedAt || serverNow));
+      const totalSec = Math.floor(elapsedMs / 1000);
+      const timeStr = `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, "0")}`;
+      const speedLv =
+        1 + Math.floor((engine.elapsedMatchMs ?? 0) / (DIFFICULTIES[this.difficultyId].speedUpIntervalSec * 1000));
+
+      let lines: string[];
+      if (layout.isCompact) {
+        lines = [
+          `T ${timeStr}`,
+          `L ${engine.linesCleared}`,
+          this.isSolo ? `S ${engine.score}` : `A ${engine.rowsSent}`,
+        ];
+      } else if (layout.isHorizontal) {
+        lines = [
+          `TIME  ${timeStr}`,
+          `SCORE ${engine.score.toLocaleString()}`,
+          this.isSolo ? `LINES ${engine.linesCleared}` : `SENT  ${engine.rowsSent}`,
+        ];
+        if (engine.b2bActive || engine.comboCount >= 2) {
+          const extras: string[] = [];
+          if (engine.b2bActive) extras.push("B2B");
+          if (engine.comboCount >= 2) extras.push(`${engine.comboCount}x`);
+          lines.push(extras.join(" · "));
+        }
+      } else {
+        this.syncText(this.statsLabel, {
+          color: tc.textMuted,
+          fontSize: "10px",
+          text: "STATS",
+        })
+          .setPosition(layout.myStats.x + 8, layout.myStats.y + 6)
+          .setVisible(true);
+        lines = [
+          `TIME  ${timeStr}`,
+          `SCR   ${engine.score.toLocaleString()}`,
+          `LINES ${engine.linesCleared}`,
+          ...(this.isSolo ? [] : [`SENT  ${engine.rowsSent}`]),
+          `LV    ${speedLv}`,
+        ];
+        if (engine.b2bActive) lines.push("B2B");
+        if (engine.comboCount >= 2) lines.push(`COMBO ×${engine.comboCount}`);
+      }
+
       this.syncText(this.statsText, {
         color: tc.textStats,
-        fontSize: layout.isCompact ? "10px" : "11px",
+        fontSize: layout.isCompact ? "9px" : "10px",
         text: lines.join("\n"),
       })
         .setPosition(
-          layout.myStats.x + (layout.isHorizontal ? 7 : 3),
-          layout.myStats.y + (layout.isHorizontal ? 8 : 0),
+          layout.myStats.x + (layout.isCompact ? 3 : 8),
+          layout.myStats.y + (layout.isCompact ? 0 : layout.isHorizontal ? 8 : 22),
         )
         .setVisible(true);
     }
@@ -2084,8 +2226,23 @@ export class MatchScene extends Phaser.Scene {
       this.drawPowerUpIcon("fog", ncx, ncy, iconSz, 0xd8b4fe, 0.96);
     }
 
-    // Warning bar (+ radiant Shield barrier & charge pips)
-    this.renderWarningBar(layout.myWarningBar, engine?.pendingGarbage ?? [], mapRows, serverNow, flow);
+    // Warning bar (+ radiant Shield barrier, charge pips, & numeric row counter)
+    const pendingList = engine?.pendingGarbage ?? [];
+    this.renderWarningBar(layout.myWarningBar, pendingList, mapRows, serverNow, flow);
+    const pendingTotal = engine ? engine.getTotalPendingGarbage() : 0;
+    if (pendingTotal > 0) {
+      const hasReady = pendingList.some((entry) => serverNow >= entry.readyAt);
+      const warn = layout.myWarningBar;
+      this.syncText(this.myWarnCountText, {
+        text: `+${pendingTotal}`,
+        color: "#ffffff",
+        bg: hasReady ? "#ef4444" : "#d97706",
+        fontSize: layout.isCompact ? "9px" : "10px",
+      })
+        .setOrigin(layout.isHorizontal ? 1 : 0.5, 1)
+        .setPosition(layout.isHorizontal ? warn.x + warn.w : warn.x + warn.w / 2, warn.y - 2)
+        .setVisible(true);
+    }
     if (myMods.hasShield) {
       const pulse = 0.6 + Math.sin(nowPerfFx * 0.01) * 0.35;
       this.drawGlowRect(layout.myWarningBar, 0x22c55e, 2.2, pulse);
@@ -2477,8 +2634,13 @@ export class MatchScene extends Phaser.Scene {
         this.abilityBursts = nextBursts;
       }
 
-      // Board outline + landing edge indicator + glowing active-ability aura rings
-      g.lineStyle(boxStrokeW, tc.borderColor, 1);
+      // Hero board accented outer frame + landing edge indicator + glowing active-ability aura rings
+      const heroFrameColor = mixColor(myPlayerColorInt, tc.borderColor, 0.45);
+      if (!layout.isCompact) {
+        g.lineStyle(1, myPlayerColorInt, 0.25);
+        g.strokeRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
+      }
+      g.lineStyle(Math.max(2, boxStrokeW), heroFrameColor, 1);
       g.strokeRect(b.x, b.y, b.w, b.h);
       const landingColor = this.flowMode === "chaos" ? tc.landingChaos : tc.landingDefault;
       this.drawLandingEdgeAccent(b, flow, landingColor, 2.5, this.flowMode === "chaos" || flow !== "down" ? 0.95 : 0.45);

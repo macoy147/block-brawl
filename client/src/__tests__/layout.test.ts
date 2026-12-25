@@ -252,4 +252,70 @@ describe("computeMatchLayout", () => {
       }
     }
   });
+
+  it("always keeps own hero board strictly larger than opponent mini-boards across maps, flows, and screen sizes", () => {
+    const desktopViewports = [
+      { w: 1280, h: 646 },
+      { w: 1536, h: 710 },
+      { w: 1920, h: 980 },
+    ];
+    for (const vp of desktopViewports) {
+      for (const isHorizontal of [false, true]) {
+        for (const map of Object.values(MAPS)) {
+          const visCols = isHorizontal ? map.rows : map.cols;
+          const visRows = isHorizontal ? map.cols : map.rows;
+          for (let oppCount = 1; oppCount <= 7; oppCount++) {
+            const layout = computeMatchLayout({
+              canvasW: vp.w,
+              canvasH: vp.h,
+              mapCols: visCols,
+              mapRows: visRows,
+              nextCount: 5,
+              opponentCount: oppCount,
+              isHorizontal,
+            });
+            const maxAllowedOppCell = Math.max(7, Math.floor(layout.myCellSize * 0.65));
+            for (const opp of layout.opponents) {
+              expect(opp.cellSize).toBeLessThan(layout.myCellSize);
+              expect(opp.board.w).toBeLessThan(layout.myBoard.w);
+              expect(opp.board.h).toBeLessThan(layout.myBoard.h);
+              expect(opp.cellSize).toBeLessThanOrEqual(maxAllowedOppCell);
+              if (vp.w === 1280) {
+                expect(opp.cellSize).toBeGreaterThanOrEqual(7);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const mobileViewports = [
+      { w: 390, h: 480 },
+      { w: 360, h: 440 },
+    ];
+    for (const vp of mobileViewports) {
+      for (const isHorizontal of [false, true]) {
+        for (const map of Object.values(MAPS)) {
+          const visCols = isHorizontal ? map.rows : map.cols;
+          const visRows = isHorizontal ? map.cols : map.rows;
+          for (let oppCount = 1; oppCount <= 7; oppCount++) {
+            const layout = computeMatchLayout({
+              canvasW: vp.w,
+              canvasH: vp.h,
+              mapCols: visCols,
+              mapRows: visRows,
+              nextCount: 5,
+              opponentCount: oppCount,
+              isHorizontal,
+            });
+            for (const opp of layout.opponents) {
+              expect(opp.cellSize).toBeLessThan(layout.myCellSize);
+              expect(opp.board.w).toBeLessThan(layout.myBoard.w);
+              expect(opp.board.h).toBeLessThan(layout.myBoard.h);
+            }
+          }
+        }
+      }
+    }
+  });
 });

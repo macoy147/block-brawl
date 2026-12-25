@@ -199,6 +199,7 @@ const btnVoteStart = $<HTMLButtonElement>("btn-vote-start");
 const btnVoteLeave = $<HTMLButtonElement>("btn-vote-leave");
 
 const matchMetaPill = $<HTMLElement>("match-meta-pill");
+const matchAlivePill = $<HTMLElement>("match-alive-pill");
 const chaosTimerPill = $<HTMLElement>("chaos-timer-pill");
 const matchPowerUpBar = $<HTMLElement>("match-powerup-bar");
 const powerUpAmpBadge = $<HTMLElement>("powerup-amp-badge");
@@ -368,6 +369,7 @@ let kbStatusTimer: number | null = null;
 let lastSettingsPeersSig = "";
 let lastVoiceUiSig = "";
 let lastMatchMetaSig = "";
+let lastAlivePillSig = "";
 let roomNoticeTimer: number | null = null;
 let armedKickSessionId = "";
 let armedKickTimer: number | null = null;
@@ -2592,6 +2594,9 @@ function resetToHome(): void {
   lastTraySig = "";
   lastVoiceUiSig = "";
   lastMatchMetaSig = "";
+  lastAlivePillSig = "";
+  matchAlivePill.classList.add("hidden");
+  matchAlivePill.classList.remove("is-duel");
   matchPowerUpBar.classList.add("hidden");
   touchOfferPill.classList.add("hidden");
   trayOpen = false;
@@ -3737,6 +3742,30 @@ function renderVoting(state: RoomStateView): void {
   }
 }
 
+function syncMatchAlivePill(state: RoomStateView): void {
+  let totalCount = 0;
+  let aliveCount = 0;
+  if (state.players) {
+    state.players.forEach((p) => {
+      totalCount += 1;
+      if (p.alive) aliveCount += 1;
+    });
+  }
+  const show = (state.initialPlayerCount ?? 1) > 1 && totalCount > 1;
+  const sig = show ? `${aliveCount}/${totalCount}` : "off";
+  if (sig === lastAlivePillSig) return;
+  lastAlivePillSig = sig;
+  if (!show) {
+    matchAlivePill.classList.add("hidden");
+    matchAlivePill.classList.remove("is-duel");
+    return;
+  }
+  const isDuel = aliveCount === 2 && totalCount > 2;
+  matchAlivePill.textContent = isDuel ? "1v1 · 2 Alive" : `${aliveCount} / ${totalCount} Alive`;
+  matchAlivePill.classList.toggle("is-duel", isDuel);
+  matchAlivePill.classList.remove("hidden");
+}
+
 function renderMatchChrome(state: RoomStateView): void {
   const activeFlow = (state.activeFlow || "down") as FlowDirection;
   const metaSig = `${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${activeFlow}|${state.initialPlayerCount}|${state.powerUpsEnabled}|${state.botCount ?? 0}`;
@@ -3761,6 +3790,7 @@ function renderMatchChrome(state: RoomStateView): void {
     matchMetaPill.textContent = `${mapLabel} · ${diffLabel} · ${modeLabel} · ${flowLabel}${botSuffix}${puSuffix}${ampSuffix}`;
     syncTouchControlsForFlow(activeFlow);
   }
+  syncMatchAlivePill(state);
   syncChaosTimerPill(state);
   renderPowerUpHud(false);
 

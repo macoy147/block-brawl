@@ -722,6 +722,25 @@ kbd {
   min-width: 0;
 }
 
+.alive-pill {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.alive-pill.is-duel {
+  color: var(--gold-text);
+  background: rgba(242, 193, 78, 0.16);
+  border-color: rgba(242, 193, 78, 0.55);
+}
+
 .chaos-timer-pill {
   font-size: 11px;
   font-weight: 800;

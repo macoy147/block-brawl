@@ -9,6 +9,7 @@ export interface OpponentSlotLayout {
   index: number;
   card: Rect;
   header: Rect;
+  footer: Rect;
   warningBar: Rect;
   board: Rect;
   cellSize: number;
@@ -52,6 +53,7 @@ const OPP_WARN_GAP = 3;
 const OPP_WARN_H_HORIZ = 5;
 const OPP_WARN_GAP_HORIZ = 3;
 const OPP_HEADER_H = 19;
+const OPP_FOOTER_H = 14;
 const OPP_CARD_PAD = 5;
 const OPP_CARD_GAP = 8;
 const DIVIDER_GAP = 14;
@@ -70,13 +72,23 @@ function computeCompactHorizontalLayout(input: LayoutInput): MatchLayout {
   const opponents: OpponentSlotLayout[] = [];
   let ownTop = pad;
 
-  if (!isSolo) {
-    const gridRows = opponentCount <= 4 ? 1 : 2;
-    const gridCols = Math.ceil(opponentCount / gridRows);
-    const maxStripH = gridRows === 1 ? Math.floor(canvasH * 0.21) : Math.floor(canvasH * 0.30);
-    const stripH = Math.max(66, Math.min(126, maxStripH));
-    opponentsArea = { x: pad, y: pad, w: canvasW - pad * 2, h: stripH };
+  const gridRows = opponentCount <= 4 ? 1 : 2;
+  const gridCols = Math.ceil(opponentCount / Math.max(1, gridRows));
+  const maxStripH = gridRows === 1 ? Math.floor(canvasH * 0.21) : Math.floor(canvasH * 0.30);
+  const stripH = Math.max(66, Math.min(126, maxStripH));
 
+  if (!isSolo) {
+    opponentsArea = { x: pad, y: pad, w: canvasW - pad * 2, h: stripH };
+    ownTop = opponentsArea.y + opponentsArea.h + 8;
+  }
+
+  const availW = Math.max(80, canvasW - pad * 2);
+  const availH = Math.max(60, canvasH - ownTop - pad - hudH - hudGap - headerReserve - warnH - warnGap);
+  const myCellSize = Math.max(4, Math.floor(Math.min(availW / mapCols, availH / mapRows)));
+  const myBoardW = myCellSize * mapCols;
+  const myBoardH = myCellSize * mapRows;
+
+  if (!isSolo && opponentsArea) {
     const cardGap = 5;
     const cardPad = 3;
     const oppHeaderH = 13;
@@ -87,7 +99,8 @@ function computeCompactHorizontalLayout(input: LayoutInput): MatchLayout {
     const cardH = (opponentsArea.h - cardGap * (gridRows - 1)) / gridRows;
     const availBW = Math.max(4, cardW - cardPad * 2);
     const availBH = Math.max(4, cardH - cardPad * 2 - oppHeaderH - oppWarnH - oppWarnGap);
-    const oppCell = Math.max(1, Math.min(availBW / mapCols, availBH / mapRows));
+    const rawOppCell = Math.max(1, Math.min(availBW / mapCols, availBH / mapRows));
+    const oppCell = Math.max(1, Math.min(rawOppCell, myCellSize - 0.5, myCellSize * 0.75));
 
     for (let i = 0; i < opponentCount; i++) {
       const r = Math.floor(i / gridCols);
@@ -103,20 +116,13 @@ function computeCompactHorizontalLayout(input: LayoutInput): MatchLayout {
         index: i,
         card: { x: cx, y: cy, w: cardW, h: cardH },
         header: { x: cx + cardPad, y: cy + 2, w: Math.max(10, cardW - cardPad * 2), h: oppHeaderH - 2 },
+        footer: { x: 0, y: 0, w: 0, h: 0 },
         board: { x: boardX, y: boardY, w: boardW, h: boardH },
         warningBar: { x: boardX, y: boardY + boardH + oppWarnGap, w: boardW, h: oppWarnH },
         cellSize: oppCell,
       });
     }
-
-    ownTop = opponentsArea.y + opponentsArea.h + 8;
   }
-
-  const availW = Math.max(80, canvasW - pad * 2);
-  const availH = Math.max(60, canvasH - ownTop - pad - hudH - hudGap - headerReserve - warnH - warnGap);
-  const myCellSize = Math.max(4, Math.floor(Math.min(availW / mapCols, availH / mapRows)));
-  const myBoardW = myCellSize * mapCols;
-  const myBoardH = myCellSize * mapRows;
 
   const hudW = availW;
   const holdW = 52;
@@ -154,7 +160,7 @@ function computeHorizontalWingGrid(
   area: Rect,
   mapCols: number,
   mapRows: number,
-  forcedCell?: number,
+  maxAllowedCell?: number,
 ): { cols: number; rows: number; cellSize: number; cardW: number; cardH: number } {
   let best = {
     cols: 1,
@@ -169,11 +175,11 @@ function computeHorizontalWingGrid(
     const maxCardW = (area.w - OPP_CARD_GAP * (gridCols - 1)) / gridCols;
     const maxCardH = (area.h - OPP_CARD_GAP * (gridRows - 1)) / gridRows;
     const availBoardW = maxCardW - OPP_CARD_PAD * 2;
-    const availBoardH = maxCardH - OPP_CARD_PAD * 2 - OPP_HEADER_H - OPP_WARN_H_HORIZ - OPP_WARN_GAP_HORIZ;
+    const availBoardH = maxCardH - OPP_CARD_PAD * 2 - OPP_HEADER_H - OPP_WARN_H_HORIZ - OPP_WARN_GAP_HORIZ - OPP_FOOTER_H;
     if (availBoardW <= 0 || availBoardH <= 0) continue;
 
     const maxCell = Math.floor(Math.min(availBoardW / mapCols, availBoardH / mapRows));
-    const cell = forcedCell !== undefined ? Math.min(forcedCell, maxCell) : maxCell;
+    const cell = maxAllowedCell !== undefined ? Math.min(maxAllowedCell, maxCell) : maxCell;
     if (cell <= 0) continue;
 
     const neededBoardW = cell * mapCols;
@@ -181,7 +187,7 @@ function computeHorizontalWingGrid(
     const cardW = Math.min(maxCardW, Math.max(neededBoardW + OPP_CARD_PAD * 2, 96));
     const cardH = Math.min(
       maxCardH,
-      neededBoardH + OPP_CARD_PAD * 2 + OPP_HEADER_H + OPP_WARN_H_HORIZ + OPP_WARN_GAP_HORIZ,
+      neededBoardH + OPP_CARD_PAD * 2 + OPP_HEADER_H + OPP_WARN_H_HORIZ + OPP_WARN_GAP_HORIZ + OPP_FOOTER_H,
     );
 
     const emptySlots = gridCols * gridRows - count;
@@ -202,10 +208,11 @@ function populateHorizontalWing(
   grid: { cols: number; rows: number; cellSize: number; cardW: number; cardH: number },
   mapCols: number,
   mapRows: number,
+  alignX: number,
 ): void {
   const totalGridW = grid.cols * grid.cardW + (grid.cols - 1) * OPP_CARD_GAP;
   const totalGridH = grid.rows * grid.cardH + (grid.rows - 1) * OPP_CARD_GAP;
-  const startX = area.x + Math.floor((area.w - totalGridW) / 2);
+  const startX = area.x + Math.floor((area.w - totalGridW) * alignX);
   const startY = area.y + Math.floor((area.h - totalGridH) / 2);
 
   for (let i = 0; i < count; i++) {
@@ -230,6 +237,12 @@ function populateHorizontalWing(
       index: startIndex + i,
       card,
       header,
+      footer: {
+        x: cx + OPP_CARD_PAD,
+        y: oppBoardY + boardH + OPP_WARN_GAP_HORIZ + OPP_WARN_H_HORIZ + 2,
+        w: grid.cardW - OPP_CARD_PAD * 2,
+        h: OPP_FOOTER_H - 2,
+      },
       board: { x: oppBoardX, y: oppBoardY, w: boardW, h: boardH },
       warningBar: {
         x: oppBoardX,
@@ -249,7 +262,7 @@ function computeDesktopHorizontalLayout(input: LayoutInput): MatchLayout {
   const headerReserve = 20;
   const warnH = 10;
   const warnGap = 6;
-  const maxOwnBoardW = 480;
+  const maxOwnBoardW = Math.max(480, Math.floor(canvasW * 0.375));
 
   const availBoardH = Math.max(
     80,
@@ -325,32 +338,38 @@ function computeDesktopHorizontalLayout(input: LayoutInput): MatchLayout {
         }
       : null;
 
+  const oppMaxCell = Math.max(7, Math.min(myCellSize - 2, Math.floor(myCellSize * 0.64)));
+
   const leftBest = leftOpponentsArea
-    ? computeHorizontalWingGrid(leftCount, leftOpponentsArea, mapCols, mapRows)
+    ? computeHorizontalWingGrid(leftCount, leftOpponentsArea, mapCols, mapRows, oppMaxCell)
     : null;
   const rightBest = rightOpponentsArea
-    ? computeHorizontalWingGrid(rightCount, rightOpponentsArea, mapCols, mapRows)
+    ? computeHorizontalWingGrid(rightCount, rightOpponentsArea, mapCols, mapRows, oppMaxCell)
     : null;
 
-  let uniformCell: number | undefined;
+  let uniformCell = oppMaxCell;
   if (leftBest && rightBest) {
-    uniformCell = Math.min(leftBest.cellSize, rightBest.cellSize);
+    uniformCell = Math.min(oppMaxCell, leftBest.cellSize, rightBest.cellSize);
+  } else if (leftBest) {
+    uniformCell = Math.min(oppMaxCell, leftBest.cellSize);
+  } else if (rightBest) {
+    uniformCell = Math.min(oppMaxCell, rightBest.cellSize);
   }
 
   const opponents: OpponentSlotLayout[] = [];
   if (leftOpponentsArea && leftBest) {
     const grid =
-      uniformCell !== undefined && leftBest.cellSize !== uniformCell
+      leftBest.cellSize !== uniformCell
         ? computeHorizontalWingGrid(leftCount, leftOpponentsArea, mapCols, mapRows, uniformCell)
         : leftBest;
-    populateHorizontalWing(opponents, 0, leftCount, leftOpponentsArea, grid, mapCols, mapRows);
+    populateHorizontalWing(opponents, 0, leftCount, leftOpponentsArea, grid, mapCols, mapRows, 0.72);
   }
   if (rightOpponentsArea && rightBest) {
     const grid =
-      uniformCell !== undefined && rightBest.cellSize !== uniformCell
+      rightBest.cellSize !== uniformCell
         ? computeHorizontalWingGrid(rightCount, rightOpponentsArea, mapCols, mapRows, uniformCell)
         : rightBest;
-    populateHorizontalWing(opponents, leftCount, rightCount, rightOpponentsArea, grid, mapCols, mapRows);
+    populateHorizontalWing(opponents, leftCount, rightCount, rightOpponentsArea, grid, mapCols, mapRows, 0.28);
   }
 
   return {
@@ -378,7 +397,7 @@ function computeBestOpponentGrid(
   area: Rect,
   mapCols: number,
   mapRows: number,
-  forcedCell?: number,
+  maxAllowedCell?: number,
 ): { cols: number; rows: number; cellSize: number; cardW: number; cardH: number } {
   let best = {
     cols: 1,
@@ -393,17 +412,17 @@ function computeBestOpponentGrid(
     const maxCardW = (area.w - OPP_CARD_GAP * (gridCols - 1)) / gridCols;
     const maxCardH = (area.h - OPP_CARD_GAP * (gridRows - 1)) / gridRows;
     const availBoardW = maxCardW - OPP_CARD_PAD * 2 - OPP_WARN_W - OPP_WARN_GAP;
-    const availBoardH = maxCardH - OPP_CARD_PAD * 2 - OPP_HEADER_H;
+    const availBoardH = maxCardH - OPP_CARD_PAD * 2 - OPP_HEADER_H - OPP_FOOTER_H;
     if (availBoardW <= 0 || availBoardH <= 0) continue;
 
     const maxCell = Math.floor(Math.min(availBoardW / mapCols, availBoardH / mapRows));
-    const cell = forcedCell !== undefined ? Math.min(forcedCell, maxCell) : maxCell;
+    const cell = maxAllowedCell !== undefined ? Math.min(maxAllowedCell, maxCell) : maxCell;
     if (cell <= 0) continue;
 
     const neededBoardW = cell * mapCols;
     const neededBoardH = cell * mapRows;
     const cardW = Math.min(maxCardW, Math.max(neededBoardW + OPP_CARD_PAD * 2 + OPP_WARN_W + OPP_WARN_GAP, 96));
-    const cardH = Math.min(maxCardH, neededBoardH + OPP_CARD_PAD * 2 + OPP_HEADER_H);
+    const cardH = Math.min(maxCardH, neededBoardH + OPP_CARD_PAD * 2 + OPP_HEADER_H + OPP_FOOTER_H);
 
     // Prefer largest cell size; tie-break by fewer wasted empty slots / wider aspect
     const emptySlots = gridCols * gridRows - count;
@@ -424,10 +443,11 @@ function populateVerticalWing(
   grid: { cols: number; rows: number; cellSize: number; cardW: number; cardH: number },
   mapCols: number,
   mapRows: number,
+  alignX: number,
 ): void {
   const totalGridW = grid.cols * grid.cardW + (grid.cols - 1) * OPP_CARD_GAP;
   const totalGridH = grid.rows * grid.cardH + (grid.rows - 1) * OPP_CARD_GAP;
-  const startX = area.x + Math.floor((area.w - totalGridW) / 2);
+  const startX = area.x + Math.floor((area.w - totalGridW) * alignX);
   const startY = area.y + Math.floor((area.h - totalGridH) / 2);
 
   for (let i = 0; i < count; i++) {
@@ -453,6 +473,12 @@ function populateVerticalWing(
       index: startIndex + i,
       card,
       header,
+      footer: {
+        x: cx + OPP_CARD_PAD,
+        y: innerY + boardH + 2,
+        w: grid.cardW - OPP_CARD_PAD * 2,
+        h: OPP_FOOTER_H - 2,
+      },
       warningBar: { x: innerX, y: innerY, w: OPP_WARN_W, h: boardH },
       board: { x: innerX + OPP_WARN_W + OPP_WARN_GAP, y: innerY, w: boardW, h: boardH },
       cellSize: grid.cellSize,
@@ -473,13 +499,25 @@ function computeCompactLayout(input: LayoutInput): MatchLayout {
   const opponents: OpponentSlotLayout[] = [];
   let ownTop = pad + headerReserve;
 
-  if (!isSolo) {
-    const gridRows = opponentCount <= 4 ? 1 : 2;
-    const gridCols = Math.ceil(opponentCount / gridRows);
-    const maxStripH = gridRows === 1 ? Math.floor(canvasH * 0.21) : Math.floor(canvasH * 0.30);
-    const stripH = Math.max(66, Math.min(126, maxStripH));
-    opponentsArea = { x: pad, y: pad, w: canvasW - pad * 2, h: stripH };
+  const gridRows = opponentCount <= 4 ? 1 : 2;
+  const gridCols = Math.ceil(opponentCount / Math.max(1, gridRows));
+  const maxStripH = gridRows === 1 ? Math.floor(canvasH * 0.21) : Math.floor(canvasH * 0.30);
+  const stripH = Math.max(66, Math.min(126, maxStripH));
 
+  if (!isSolo) {
+    opponentsArea = { x: pad, y: pad, w: canvasW - pad * 2, h: stripH };
+    ownTop = opponentsArea.y + opponentsArea.h + 6 + headerReserve;
+  }
+
+  const availH = Math.max(80, canvasH - ownTop - pad);
+  const sideBoxW = Math.max(40, Math.min(64, Math.floor(canvasW * 0.135)));
+  const availBoardW = Math.max(80, canvasW - pad * 2 - sideBoxW * 2 - gap * 2 - warnW - warnGap);
+
+  const myCellSize = Math.max(4, Math.floor(Math.min(availH / mapRows, availBoardW / mapCols)));
+  const myBoardW = myCellSize * mapCols;
+  const myBoardH = myCellSize * mapRows;
+
+  if (!isSolo && opponentsArea) {
     const cardGap = 5;
     const cardPad = 3;
     const oppHeaderH = 13;
@@ -490,7 +528,8 @@ function computeCompactLayout(input: LayoutInput): MatchLayout {
     const cardH = (opponentsArea.h - cardGap * (gridRows - 1)) / gridRows;
     const availBW = Math.max(4, cardW - cardPad * 2 - oppWarnW - oppWarnGap);
     const availBH = Math.max(4, cardH - cardPad * 2 - oppHeaderH);
-    const oppCell = Math.max(1, Math.min(availBW / mapCols, availBH / mapRows));
+    const rawOppCell = Math.max(1, Math.min(availBW / mapCols, availBH / mapRows));
+    const oppCell = Math.max(1, Math.min(rawOppCell, myCellSize - 0.5, myCellSize * 0.75));
 
     for (let i = 0; i < opponentCount; i++) {
       const r = Math.floor(i / gridCols);
@@ -507,22 +546,13 @@ function computeCompactLayout(input: LayoutInput): MatchLayout {
         index: i,
         card: { x: cx, y: cy, w: cardW, h: cardH },
         header: { x: cx + cardPad, y: cy + 2, w: Math.max(10, cardW - cardPad * 2), h: oppHeaderH - 2 },
+        footer: { x: 0, y: 0, w: 0, h: 0 },
         warningBar: { x: innerX, y: innerY, w: oppWarnW, h: boardH },
         board: { x: innerX + oppWarnW + oppWarnGap, y: innerY, w: boardW, h: boardH },
         cellSize: oppCell,
       });
     }
-
-    ownTop = opponentsArea.y + opponentsArea.h + 6 + headerReserve;
   }
-
-  const availH = Math.max(80, canvasH - ownTop - pad);
-  const sideBoxW = Math.max(40, Math.min(64, Math.floor(canvasW * 0.135)));
-  const availBoardW = Math.max(80, canvasW - pad * 2 - sideBoxW * 2 - gap * 2 - warnW - warnGap);
-
-  const myCellSize = Math.max(4, Math.floor(Math.min(availH / mapRows, availBoardW / mapCols)));
-  const myBoardW = myCellSize * mapCols;
-  const myBoardH = myCellSize * mapRows;
 
   const clusterW = sideBoxW + gap + warnW + warnGap + myBoardW + gap + sideBoxW;
   const startX = Math.floor((canvasW - clusterW) / 2);
@@ -586,12 +616,17 @@ export function computeMatchLayout(input: LayoutInput): MatchLayout {
   if (isCompactViewport) {
     return computeCompactLayout(input);
   }
-  const sideBoxW = Math.max(66, Math.min(80, Math.floor(canvasW * 0.055)));
+  const sideBoxW = Math.max(70, Math.min(86, Math.floor(canvasW * 0.056)));
 
   // Your own board size depends ONLY on canvas height/width cap and map size — NEVER opponentCount!
-  const headerReserve = 22;
+  const headerReserve = 26;
   const availH = Math.max(120, canvasH - OUTER_PAD * 2 - headerReserve);
-  const maxOwnBoardW = mapCols > 18 ? 352 : mapCols > 12 ? 352 : 300;
+  const maxOwnBoardW =
+    mapCols > 18
+      ? Math.max(352, Math.floor(canvasW * 0.275))
+      : mapCols > 12
+        ? Math.max(432, Math.floor(canvasW * 0.34))
+        : Math.max(300, Math.floor(canvasW * 0.26));
   const myCellSize = Math.max(
     6,
     Math.floor(Math.min(availH / mapRows, maxOwnBoardW / mapCols)),
@@ -642,9 +677,9 @@ export function computeMatchLayout(input: LayoutInput): MatchLayout {
 
   const myStats: Rect = {
     x: holdX,
-    y: myHold.y + myHold.h + 12,
+    y: myHold.y + myHold.h + 10,
     w: sideBoxW,
-    h: Math.max(70, myBoardH - myHold.h - 12),
+    h: Math.min(136, Math.max(84, myBoardH - myHold.h - 10)),
   };
 
   if (isSolo) {
@@ -693,32 +728,38 @@ export function computeMatchLayout(input: LayoutInput): MatchLayout {
         }
       : null;
 
+  const oppMaxCell = Math.max(7, Math.min(myCellSize - 2, Math.floor(myCellSize * 0.64)));
+
   const leftBest = leftOpponentsArea
-    ? computeBestOpponentGrid(leftCount, leftOpponentsArea, mapCols, mapRows)
+    ? computeBestOpponentGrid(leftCount, leftOpponentsArea, mapCols, mapRows, oppMaxCell)
     : null;
   const rightBest = rightOpponentsArea
-    ? computeBestOpponentGrid(rightCount, rightOpponentsArea, mapCols, mapRows)
+    ? computeBestOpponentGrid(rightCount, rightOpponentsArea, mapCols, mapRows, oppMaxCell)
     : null;
 
-  let uniformCell: number | undefined;
+  let uniformCell = oppMaxCell;
   if (leftBest && rightBest) {
-    uniformCell = Math.min(leftBest.cellSize, rightBest.cellSize);
+    uniformCell = Math.min(oppMaxCell, leftBest.cellSize, rightBest.cellSize);
+  } else if (leftBest) {
+    uniformCell = Math.min(oppMaxCell, leftBest.cellSize);
+  } else if (rightBest) {
+    uniformCell = Math.min(oppMaxCell, rightBest.cellSize);
   }
 
   const opponents: OpponentSlotLayout[] = [];
   if (leftOpponentsArea && leftBest) {
     const grid =
-      uniformCell !== undefined && leftBest.cellSize !== uniformCell
+      leftBest.cellSize !== uniformCell
         ? computeBestOpponentGrid(leftCount, leftOpponentsArea, mapCols, mapRows, uniformCell)
         : leftBest;
-    populateVerticalWing(opponents, 0, leftCount, leftOpponentsArea, grid, mapCols, mapRows);
+    populateVerticalWing(opponents, 0, leftCount, leftOpponentsArea, grid, mapCols, mapRows, 0.72);
   }
   if (rightOpponentsArea && rightBest) {
     const grid =
-      uniformCell !== undefined && rightBest.cellSize !== uniformCell
+      rightBest.cellSize !== uniformCell
         ? computeBestOpponentGrid(rightCount, rightOpponentsArea, mapCols, mapRows, uniformCell)
         : rightBest;
-    populateVerticalWing(opponents, leftCount, rightCount, rightOpponentsArea, grid, mapCols, mapRows);
+    populateVerticalWing(opponents, leftCount, rightCount, rightOpponentsArea, grid, mapCols, mapRows, 0.28);
   }
 
   return {
