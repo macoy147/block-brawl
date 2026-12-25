@@ -404,6 +404,9 @@ const videoShowcase = new VideoShowcaseController(
         renderResults(currentState);
       }
     },
+    onVideoStopped: () => {
+      voice.ensureHealthyPlayback();
+    },
   },
 );
 
@@ -2477,7 +2480,7 @@ function attachNetworkHandlers() {
     },
     onReconnect: () => {
       overlayReconnect.classList.add("hidden");
-      voice.resetPeerSyncCache();
+      voice.rebuildPeers();
       if (currentState) {
         voice.syncRoomPeers(currentState, net.sessionId);
       }
@@ -2762,6 +2765,9 @@ function showSoundboardFeed(msg: SoundboardPlayMessage): void {
 
 function renderForPhase(state: RoomStateView): void {
   const prevPhase = lastPhase;
+  if (state.phase !== prevPhase && !state.isSoloRoom) {
+    voice.ensureHealthyPlayback();
+  }
   if (state.phase === "voting" && prevPhase !== "voting") {
     localVotes.mapId = "";
     localVotes.difficultyId = "";

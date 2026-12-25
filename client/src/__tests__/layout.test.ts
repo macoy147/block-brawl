@@ -213,4 +213,43 @@ describe("computeMatchLayout", () => {
       }
     }
   });
+
+  it("centers own board horizontally and flanks opponents left/right with uniform cell sizes on desktop", () => {
+    for (const isHorizontal of [false, true]) {
+      for (const map of Object.values(MAPS)) {
+        const visCols = isHorizontal ? map.rows : map.cols;
+        const visRows = isHorizontal ? map.cols : map.rows;
+        for (let oppCount = 0; oppCount <= 7; oppCount++) {
+          const layout = computeMatchLayout({
+            canvasW: CANVAS_W,
+            canvasH: CANVAS_H,
+            mapCols: visCols,
+            mapRows: visRows,
+            nextCount: 5,
+            opponentCount: oppCount,
+            isHorizontal,
+          });
+
+          const clusterLeft = layout.myHold.x;
+          const clusterRight = layout.myNext.x + layout.myNext.w;
+          const clusterCenter = (clusterLeft + clusterRight) / 2;
+          expect(Math.abs(clusterCenter - CANVAS_W / 2)).toBeLessThanOrEqual(2);
+
+          const expectedLeft = Math.floor(oppCount / 2);
+          const expectedRight = oppCount - expectedLeft;
+          const leftOpps = layout.opponents.filter((o) => o.card.x + o.card.w <= clusterLeft + 0.01);
+          const rightOpps = layout.opponents.filter((o) => o.card.x >= clusterRight - 0.01);
+          expect(leftOpps).toHaveLength(expectedLeft);
+          expect(rightOpps).toHaveLength(expectedRight);
+
+          if (oppCount >= 2) {
+            const firstCell = layout.opponents[0].cellSize;
+            for (const opp of layout.opponents) {
+              expect(opp.cellSize).toBe(firstCell);
+            }
+          }
+        }
+      }
+    }
+  });
 });

@@ -1177,10 +1177,17 @@ export class MatchScene extends Phaser.Scene {
     // Theme-specific subtle canvas backdrop
     this.drawCanvasBackdrop(w, h);
 
-    // Divider line between own area and opponents grid (desktop side-by-side only)
-    if (layout.opponentsArea && !layout.isCompact) {
+    // Subtle divider lines between the centered player area and left/right opponent wings
+    if (!layout.isCompact) {
       g.lineStyle(1, tc.dividerColor, tc.dividerAlpha);
-      g.lineBetween(layout.opponentsArea.x - 11, 14, layout.opponentsArea.x - 11, h - 14);
+      if (layout.leftOpponentsArea) {
+        const lx = layout.leftOpponentsArea.x + layout.leftOpponentsArea.w + 7;
+        g.lineBetween(lx, 14, lx, h - 14);
+      }
+      if (layout.rightOpponentsArea) {
+        const rx = layout.rightOpponentsArea.x - 7;
+        g.lineBetween(rx, 14, rx, h - 14);
+      }
     }
 
     // --- OWN BOARD ---

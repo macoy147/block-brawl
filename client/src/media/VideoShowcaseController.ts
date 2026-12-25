@@ -53,6 +53,7 @@ export interface VideoShowcaseCallbacks {
   onMuteSync: () => void;
   getBoardAnchorRect: (sessionId: string) => BoardAnchorResult | null;
   onPostMatchShowcaseDone: () => void;
+  onVideoStopped?: () => void;
 }
 
 interface ActiveBoardCard {
@@ -469,6 +470,7 @@ export class VideoShowcaseController {
     this.postMatchActive = false;
     this.clearAllBoardCards();
     this.els.showcaseBar.classList.add("hidden");
+    this.cb.onVideoStopped?.();
     this.cb.onPostMatchShowcaseDone();
   }
 
@@ -622,6 +624,7 @@ export class VideoShowcaseController {
     this.els.winnerStage.classList.remove("is-playing", "is-finished");
     this.els.runnerStage.classList.remove("is-playing", "is-finished");
     this.els.overlay.classList.add("hidden");
+    this.cb.onVideoStopped?.();
   }
 
   public stopAll(): void {

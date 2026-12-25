@@ -36,6 +36,9 @@ interface PeerEntry {
   pendingIce: RTCIceCandidateInit[];
   audioEl: HTMLAudioElement;
   iceRestartAttempted: boolean;
+  disconnectedSince: number;
+  recoveryAttempts: number;
+  lastRecoveryAt: number;
   negotiateTimer: number | null;
 }
 
@@ -100,6 +103,7 @@ export class VoiceManager {
   private peers = new Map<string, PeerEntry>();
   private mutedPeers = new Set<string>();
   private lastRoomState: RoomStateView | null = null;
+  private healthTimer: number | null = null;
 
   private vadCtx: AudioContext | null = null;
   private vadOwnsCtx = false;
@@ -613,8 +617,105 @@ export class VoiceManager {
       }
     }
 
+    this.syncHealthWatchdog();
     if (changed) {
       this.emitUi();
+    }
+  }
+
+  private syncHealthWatchdog(): void {
+    if (typeof window === "undefined") return;
+    if (this.peers.size > 0 && this.healthTimer === null) {
+      this.healthTimer = window.setInterval(() => {
+        this.ensureHealthyPlayback();
+      }, 4_000);
+    } else if (this.peers.size === 0 && this.healthTimer !== null) {
+      window.clearInterval(this.healthTimer);
+      this.healthTimer = null;
+    }
+  }
+
+  /**
+   * Re-unlocks paused remote <audio> elements, resumes suspended AudioContext,
+   * re-applies volume/mute prefs, and recovers any failed/stale peer connections.
+   */
+  ensureHealthyPlayback(): void {
+    if (this.vadCtx && this.vadCtx.state === "suspended") {
+      void this.vadCtx.resume().catch(() => {});
+    }
+    this.applyAllRemoteAudioPrefs();
+    this.unlockPlayback();
+
+    const now = Date.now();
+    for (const [sid, entry] of Array.from(this.peers.entries())) {
+      const conn = entry.pc.connectionState;
+      const ice = entry.pc.iceConnectionState;
+      if (conn === "failed" || ice === "failed" || conn === "closed") {
+        this.recoverPeer(sid);
+      } else if (entry.disconnectedSince > 0 && now - entry.disconnectedSince >= 4_000) {
+        this.recoverPeer(sid);
+      }
+    }
+  }
+
+  /**
+   * Rebuilds all peer RTCPeerConnections while keeping local mic stream,
+   * mute/PTT state, and VAD active (used after room reconnects).
+   */
+  rebuildPeers(): void {
+    for (const sid of Array.from(this.peers.keys())) {
+      this.closePeer(sid);
+    }
+    this.lastDesiredPeersSig = "";
+    if (this.lastRoomState && this.mySessionId) {
+      this.syncRoomPeers(this.lastRoomState, this.mySessionId);
+    }
+    this.syncHealthWatchdog();
+    this.emitUi();
+  }
+
+  private recoverPeer(peerSessionId: string): void {
+    const existing = this.peers.get(peerSessionId);
+    if (!existing) return;
+    const now = Date.now();
+    if (existing.recoveryAttempts >= 3 || now - existing.lastRecoveryAt < 3_000) {
+      return;
+    }
+    const nextAttempts = existing.recoveryAttempts + 1;
+    this.closePeer(peerSessionId);
+    const fresh = this.ensurePeer(peerSessionId, false);
+    fresh.recoveryAttempts = nextAttempts;
+    fresh.lastRecoveryAt = now;
+    this.syncHealthWatchdog();
+  }
+
+  private handlePeerConnectionHealth(entry: PeerEntry): void {
+    const conn = entry.pc.connectionState;
+    const ice = entry.pc.iceConnectionState;
+    if (conn === "connected" || ice === "connected" || ice === "completed") {
+      entry.disconnectedSince = 0;
+      entry.iceRestartAttempted = false;
+      entry.recoveryAttempts = 0;
+      return;
+    }
+    if (conn === "disconnected" || ice === "disconnected") {
+      if (!entry.disconnectedSince) {
+        entry.disconnectedSince = Date.now();
+      }
+      return;
+    }
+    if (conn === "failed" || ice === "failed") {
+      if (!entry.iceRestartAttempted) {
+        entry.iceRestartAttempted = true;
+        try {
+          entry.pc.restartIce();
+        } catch {
+          // ignore
+        }
+        this.scheduleNegotiation(entry);
+      } else {
+        this.recoverPeer(entry.sessionId);
+      }
     }
   }
 
@@ -706,7 +807,8 @@ export class VoiceManager {
     const audioEl = document.createElement("audio");
     audioEl.autoplay = true;
     audioEl.setAttribute("playsinline", "true");
-    audioEl.className = "hidden";
+    // Use off-screen styling instead of display:none so mobile/desktop browsers never suspend audio
+    audioEl.className = "voice-remote-audio";
     audioEl.volume = this.volume;
     audioEl.muted = computePeerOutputMuted(
       this.deafened,
@@ -725,6 +827,9 @@ export class VoiceManager {
       pendingIce: [],
       audioEl,
       iceRestartAttempted: false,
+      disconnectedSince: 0,
+      recoveryAttempts: 0,
+      lastRecoveryAt: 0,
       negotiateTimer: null,
     };
     this.peers.set(peerSessionId, entry);
@@ -733,8 +838,9 @@ export class VoiceManager {
     if (localTrack && this.localStream) {
       const sender = pc.addTrack(localTrack, this.localStream);
       this.capSenderBitrate(sender);
-    } else if (!forIncomingOffer && !entry.polite) {
-      // Impolite peer initiates a recvonly offer so listeners hear friends immediately
+    } else if (!forIncomingOffer) {
+      // Allow both polite and impolite listeners to initiate a recvonly offer;
+      // Perfect Negotiation glare handling resolves simultaneous offers cleanly.
       pc.addTransceiver("audio", { direction: "recvonly" });
     }
 
@@ -770,18 +876,14 @@ export class VoiceManager {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "connected") {
-        entry.iceRestartAttempted = false;
-      } else if (pc.connectionState === "failed" && !entry.iceRestartAttempted && !entry.polite) {
-        entry.iceRestartAttempted = true;
-        try {
-          pc.restartIce();
-        } catch {
-          // ignore
-        }
-      }
+      this.handlePeerConnectionHealth(entry);
     };
 
+    pc.oniceconnectionstatechange = () => {
+      this.handlePeerConnectionHealth(entry);
+    };
+
+    this.syncHealthWatchdog();
     return entry;
   }
 
@@ -798,6 +900,7 @@ export class VoiceManager {
       entry.pc.ontrack = null;
       entry.pc.onnegotiationneeded = null;
       entry.pc.onconnectionstatechange = null;
+      entry.pc.oniceconnectionstatechange = null;
       entry.pc.close();
     } catch {
       // ignore
@@ -809,6 +912,7 @@ export class VoiceManager {
     } catch {
       // ignore
     }
+    this.syncHealthWatchdog();
   }
 
   async handleSignal(msg: VoiceSignalRelayMessage): Promise<void> {
@@ -816,8 +920,20 @@ export class VoiceManager {
     if (typeof RTCPeerConnection === "undefined") return;
     if (this.lastRoomState?.isSoloRoom) return;
 
-    const entry = this.ensurePeer(msg.fromSessionId, msg.kind === "offer");
-    const pc = entry.pc;
+    const existing = this.peers.get(msg.fromSessionId);
+    if (
+      msg.kind === "offer" &&
+      existing &&
+      (existing.pc.connectionState === "failed" ||
+        existing.pc.connectionState === "closed" ||
+        existing.pc.iceConnectionState === "failed")
+    ) {
+      this.closePeer(msg.fromSessionId);
+    }
+
+    const hadExisting = this.peers.has(msg.fromSessionId);
+    let entry = this.ensurePeer(msg.fromSessionId, msg.kind === "offer");
+    let pc = entry.pc;
     if (pc.signalingState === "closed") return;
 
     try {
@@ -836,7 +952,20 @@ export class VoiceManager {
           entry.negotiateTimer = null;
         }
 
-        await pc.setRemoteDescription(description);
+        try {
+          await pc.setRemoteDescription(description);
+        } catch {
+          // If an incoming offer failed on a stale peer (e.g., DTLS fingerprint or m-line mismatch),
+          // rebuild the peer connection once cleanly and retry.
+          if (description.type === "offer" && hadExisting) {
+            this.closePeer(msg.fromSessionId);
+            entry = this.ensurePeer(msg.fromSessionId, true);
+            pc = entry.pc;
+            await pc.setRemoteDescription(description);
+          } else {
+            return;
+          }
+        }
         await this.flushPendingIce(entry);
 
         if (description.type === "offer") {
@@ -884,6 +1013,10 @@ export class VoiceManager {
     this.joinPromise = null;
     this.pttPendingAfterJoin = false;
     this.stopVad();
+    if (typeof window !== "undefined" && this.healthTimer !== null) {
+      window.clearInterval(this.healthTimer);
+      this.healthTimer = null;
+    }
     for (const sid of Array.from(this.peers.keys())) {
       this.closePeer(sid);
     }

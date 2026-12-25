@@ -48,12 +48,14 @@ class FakeRTCPeerConnection {
   static instances: FakeRTCPeerConnection[] = [];
   signalingState = "stable";
   connectionState = "new";
+  iceConnectionState = "new";
   localDescription: { type: string; sdp: string } | null = null;
   remoteDescription: { type: string; sdp: string } | null = null;
   onicecandidate: ((ev: unknown) => void) | null = null;
   ontrack: ((ev: unknown) => void) | null = null;
   onnegotiationneeded: (() => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
+  oniceconnectionstatechange: (() => void) | null = null;
   addTransceiver = vi.fn((_kind: string, init?: { direction?: string }) => {
     const t: FakeTransceiver = {
       direction: init?.direction ?? "sendrecv",
@@ -123,20 +125,38 @@ function makeFakeRoomState(players: Array<{ sessionId: string; connected?: boole
   } as unknown as RoomStateView;
 }
 
+const createdAudioEls: Array<{
+  autoplay: boolean;
+  className: string;
+  volume: number;
+  muted: boolean;
+  srcObject: unknown;
+  paused: boolean;
+  setAttribute: ReturnType<typeof vi.fn>;
+  play: ReturnType<typeof vi.fn>;
+  pause: ReturnType<typeof vi.fn>;
+  remove: ReturnType<typeof vi.fn>;
+}> = [];
+
 function installFakeBrowserDom(): void {
+  createdAudioEls.length = 0;
   vi.stubGlobal("document", {
-    createElement: () => ({
-      autoplay: false,
-      className: "",
-      volume: 1,
-      muted: false,
-      srcObject: null,
-      paused: false,
-      setAttribute: vi.fn(),
-      play: vi.fn(async () => {}),
-      pause: vi.fn(),
-      remove: vi.fn(),
-    }),
+    createElement: () => {
+      const el = {
+        autoplay: false,
+        className: "",
+        volume: 1,
+        muted: false,
+        srcObject: null as unknown,
+        paused: false,
+        setAttribute: vi.fn(),
+        play: vi.fn(async () => { el.paused = false; }),
+        pause: vi.fn(() => { el.paused = true; }),
+        remove: vi.fn(),
+      };
+      createdAudioEls.push(el);
+      return el;
+    },
     body: {
       appendChild: vi.fn(),
     },
@@ -432,6 +452,123 @@ describe("VoiceManager WebRTC lifecycle & race safety", () => {
       "new_me",
     );
     expect(firstPc.close).toHaveBeenCalledTimes(1);
+    expect(FakeRTCPeerConnection.instances).toHaveLength(2);
+  });
+
+  it("allows polite listener to initiate recvonly transceiver toward an active speaker", () => {
+    vi.stubGlobal("navigator", {});
+    const vm = new VoiceManager({
+      sendVoiceState: vi.fn(),
+      sendVoiceSignal: vi.fn(),
+      onUiChange: vi.fn(),
+    });
+
+    // mySessionId "z" > peer "a" => I am polite
+    vm.syncRoomPeers(
+      makeFakeRoomState([
+        { sessionId: "z", voiceJoined: false },
+        { sessionId: "a", voiceJoined: true },
+      ]),
+      "z",
+    );
+
+    expect(FakeRTCPeerConnection.instances).toHaveLength(1);
+    const pc = FakeRTCPeerConnection.instances[0];
+    expect(pc.addTransceiver).toHaveBeenCalledWith("audio", { direction: "recvonly" });
+    expect(createdAudioEls[0].className).toBe("voice-remote-audio");
+  });
+
+  it("rebuilds stale peer connection automatically when setRemoteDescription fails on incoming offer", async () => {
+    vi.stubGlobal("navigator", {});
+    const sendVoiceSignal = vi.fn();
+    const vm = new VoiceManager({
+      sendVoiceState: vi.fn(),
+      sendVoiceSignal,
+      onUiChange: vi.fn(),
+    });
+
+    vm.syncRoomPeers(
+      makeFakeRoomState([
+        { sessionId: "a", voiceJoined: false },
+        { sessionId: "z", voiceJoined: true },
+      ]),
+      "a",
+    );
+    const stalePc = FakeRTCPeerConnection.instances[0];
+    stalePc.setRemoteDescription.mockRejectedValueOnce(new Error("DTLS fingerprint mismatch"));
+
+    await vm.handleSignal({
+      fromSessionId: "z",
+      kind: "offer",
+      sdp: "v=0\r\nnew-offer",
+    });
+
+    expect(stalePc.close).toHaveBeenCalledTimes(1);
+    expect(FakeRTCPeerConnection.instances).toHaveLength(2);
+    const freshPc = FakeRTCPeerConnection.instances[1];
+    expect(freshPc.setRemoteDescription).toHaveBeenCalledTimes(1);
+    expect(sendVoiceSignal).toHaveBeenCalledWith(
+      expect.objectContaining({ toSessionId: "z", kind: "answer" }),
+    );
+  });
+
+  it("rebuildPeers() replaces peer connections while keeping local mic joined", async () => {
+    const stream = new FakeMediaStream();
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia: vi.fn(async () => stream) },
+    });
+    const vm = new VoiceManager({
+      sendVoiceState: vi.fn(),
+      sendVoiceSignal: vi.fn(),
+      onUiChange: vi.fn(),
+    });
+
+    vm.syncRoomPeers(
+      makeFakeRoomState([
+        { sessionId: "a", voiceJoined: false },
+        { sessionId: "z", voiceJoined: true },
+      ]),
+      "a",
+    );
+    await vm.joinMic();
+    const oldPc = FakeRTCPeerConnection.instances[0];
+
+    vm.rebuildPeers();
+    expect(vm.isJoined()).toBe(true);
+    expect(stream.tracks[0].stopped).toBe(false);
+    expect(oldPc.close).toHaveBeenCalledTimes(1);
+    expect(FakeRTCPeerConnection.instances).toHaveLength(2);
+    expect(FakeRTCPeerConnection.instances[1].addTrack).toHaveBeenCalledWith(
+      stream.tracks[0],
+      stream,
+    );
+  });
+
+  it("ensureHealthyPlayback() resumes paused remote audio and recovers failed peers", () => {
+    vi.stubGlobal("navigator", {});
+    const vm = new VoiceManager({
+      sendVoiceState: vi.fn(),
+      sendVoiceSignal: vi.fn(),
+      onUiChange: vi.fn(),
+    });
+
+    vm.syncRoomPeers(
+      makeFakeRoomState([
+        { sessionId: "a", voiceJoined: false },
+        { sessionId: "z", voiceJoined: true },
+      ]),
+      "a",
+    );
+    const el = createdAudioEls[0];
+    el.srcObject = {};
+    el.paused = true;
+
+    const failedPc = FakeRTCPeerConnection.instances[0];
+    failedPc.connectionState = "failed";
+
+    vm.ensureHealthyPlayback();
+    expect(el.play).toHaveBeenCalledTimes(1);
+    expect(failedPc.close).toHaveBeenCalledTimes(1);
     expect(FakeRTCPeerConnection.instances).toHaveLength(2);
   });
 });

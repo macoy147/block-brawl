@@ -4751,6 +4751,16 @@ body[data-theme] #screen-home.screen:not(.screen-match)::before {
   display: none;
 }
 
+.voice-remote-audio {
+  position: fixed;
+  left: -9999px;
+  top: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Global voice error toast (shown outside Lobby so mic errors are never hidden) */
 .voice-error-toast {
   position: fixed;
