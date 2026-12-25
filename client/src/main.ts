@@ -54,6 +54,7 @@ import {
 import { AudioManager } from "./audio/AudioManager.js";
 import { VoiceManager, type VoiceMode, type VoiceUiSnapshot } from "./audio/VoiceManager.js";
 import { MatchScene } from "./game/MatchScene.js";
+import { HomeBackground } from "./home/HomeBackground.js";
 import { VideoShowcaseController } from "./media/VideoShowcaseController.js";
 import { NetworkClient, formatJoinError } from "./network/NetworkClient.js";
 import {
@@ -329,6 +330,7 @@ const btnSettingsVideoClose = $<HTMLButtonElement>("btn-settings-video-close");
 const settingsVideoPreviewEl = $<HTMLVideoElement>("settings-video-preview-el");
 
 const overlayReconnect = $<HTMLElement>("overlay-reconnect");
+const voiceErrorToast = $<HTMLElement>("voice-error-toast");
 const overlayClosed = $<HTMLElement>("overlay-closed");
 const overlayClosedMsg = $<HTMLElement>("overlay-closed-msg");
 const btnClosedRejoin = $<HTMLButtonElement>("btn-closed-rejoin");
@@ -414,6 +416,8 @@ let localAlive = true;
 let attackBannerTimer: number | null = null;
 let sbFeedTimer: number | null = null;
 let sbHintTimer: number | null = null;
+let lastVoiceErrorShown = "";
+let voiceErrorToastTimer: number | null = null;
 let lastLobbySig = "";
 let lastVotingStatusSig = "";
 let lastResultsSig = "";
@@ -650,6 +654,7 @@ matchScene.setTheme(activeThemeId);
 
 const themePillRefs = new Map<ThemeId, HTMLButtonElement>();
 const themeCardRefs = new Map<ThemeId, { btn: HTMLButtonElement; check: HTMLSpanElement }>();
+const homeBg = new HomeBackground($<HTMLCanvasElement>("home-bg-canvas"));
 
 function applyTheme(themeId: ThemeId, syncServer = true, persistLocal = true): void {
   const resolved = resolveThemeId(themeId);
@@ -680,6 +685,7 @@ function applyTheme(themeId: ThemeId, syncServer = true, persistLocal = true): v
   }
 
   matchScene.setTheme(resolved);
+  homeBg.setTheme(resolved);
   if (game?.canvas) {
     game.canvas.style.backgroundColor = themeBgCss(theme);
   }
@@ -755,6 +761,7 @@ function initThemePickers(): void {
   applyTheme(activeThemeId, false, false);
 }
 initThemePickers();
+homeBg.setActive(currentScreen === "home");
 
 function syncPhaserSize(): void {
   if (!game) return;
@@ -1174,6 +1181,27 @@ function renderVoiceUi(snap: VoiceUiSnapshot, force = false): void {
   lobbyVoiceError.textContent = snap.error;
   lobbyVoiceError.classList.toggle("hidden", !snap.error);
 
+  if (!snap.error) {
+    lastVoiceErrorShown = "";
+    if (voiceErrorToastTimer !== null) {
+      window.clearTimeout(voiceErrorToastTimer);
+      voiceErrorToastTimer = null;
+    }
+    voiceErrorToast.classList.add("hidden");
+  } else if (snap.error !== lastVoiceErrorShown && currentScreen !== "lobby") {
+    lastVoiceErrorShown = snap.error;
+    voiceErrorToast.textContent = snap.error;
+    voiceErrorToast.classList.remove("hidden");
+    if (voiceErrorToastTimer !== null) window.clearTimeout(voiceErrorToastTimer);
+    voiceErrorToastTimer = window.setTimeout(() => {
+      voiceErrorToastTimer = null;
+      voiceErrorToast.classList.add("hidden");
+    }, 5000);
+  } else if (currentScreen === "lobby") {
+    lastVoiceErrorShown = snap.error;
+    voiceErrorToast.classList.add("hidden");
+  }
+
   if (!overlaySettings.classList.contains("hidden") && currentState) {
     renderSettingsVoicePeers(currentState, true);
   }
@@ -1268,6 +1296,11 @@ function bindPttHoldButton(btn: HTMLButtonElement): void {
     e.preventDefault();
     audio.unlock();
     activePointer = e.pointerId;
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unsupported
+    }
     voice.setPttPressed(true);
   };
   const release = (e: PointerEvent) => {
@@ -1278,7 +1311,7 @@ function bindPttHoldButton(btn: HTMLButtonElement): void {
   btn.addEventListener("pointerdown", press);
   btn.addEventListener("pointerup", release);
   btn.addEventListener("pointercancel", release);
-  btn.addEventListener("pointerleave", release);
+  btn.addEventListener("lostpointercapture", release);
 }
 
 for (const micBtn of [btnLobbyMic, btnVotingMic, btnMatchMic, btnResultsMic]) {
@@ -1306,6 +1339,11 @@ bindVoiceModeGroup(settingsVoiceMode);
     audio.unlock();
     if (voice.getMode() === "ptt") {
       tbtnMicPointer = e.pointerId;
+      try {
+        tbtnMic.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if capture is unsupported
+      }
       voice.setPttPressed(true);
     } else {
       void voice.toggleMic();
@@ -1319,7 +1357,7 @@ bindVoiceModeGroup(settingsVoiceMode);
   };
   tbtnMic.addEventListener("pointerup", releaseTouchMic);
   tbtnMic.addEventListener("pointercancel", releaseTouchMic);
-  tbtnMic.addEventListener("pointerleave", releaseTouchMic);
+  tbtnMic.addEventListener("lostpointercapture", releaseTouchMic);
 }
 
 settingsSliderVoice.addEventListener("input", () => {
@@ -1354,6 +1392,13 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener(
   "pointerdown",
+  () => {
+    voice.unlockPlayback();
+  },
+  { passive: true },
+);
+window.addEventListener(
+  "keydown",
   () => {
     voice.unlockPlayback();
   },
@@ -2238,6 +2283,7 @@ for (const sel of [lbFilterMap, lbFilterDiff, lbFilterFlow, lbFilterPowerUps]) {
 }
 
 function showScreen(name: ScreenName): void {
+  homeBg.setActive(name === "home");
   const changed = currentScreen !== name;
   currentScreen = name;
   if (!changed && !(name === "match" && !game)) {

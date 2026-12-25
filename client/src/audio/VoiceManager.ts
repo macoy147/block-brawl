@@ -89,6 +89,8 @@ export class VoiceManager {
   private mySessionId = "";
   private localStream: MediaStream | null = null;
   private micJoined = false;
+  private joinPromise: Promise<boolean> | null = null;
+  private joinGen = 0;
   private openMuted = false;
   private pttActive = false;
   private pttPendingAfterJoin = false;
@@ -221,6 +223,10 @@ export class VoiceManager {
       return true;
     }
 
+    if (this.joinPromise) {
+      return this.joinPromise;
+    }
+
     if (typeof window !== "undefined" && window.isSecureContext === false) {
       this.error = "Microphone requires HTTPS (use the online link or localhost).";
       this.emitUi();
@@ -239,61 +245,98 @@ export class VoiceManager {
       return false;
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: false,
-      });
+    const myGen = ++this.joinGen;
+    const task = (async (): Promise<boolean> => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
 
-      this.localStream = stream;
-      this.micJoined = true;
-      this.openMuted = false;
-      if (this.mode === "ptt") {
-        this.pttActive = this.pttPendingAfterJoin;
-      } else {
-        this.pttActive = false;
+        // If leaveMic()/disconnectAll() ran while waiting for permission, stop immediately
+        if (myGen !== this.joinGen) {
+          for (const track of stream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          }
+          return false;
+        }
+
+        for (const track of stream.getAudioTracks()) {
+          track.onended = () => {
+            if (this.localStream === stream) {
+              this.leaveMic();
+              this.error = "Microphone disconnected.";
+              this.emitUi();
+            }
+          };
+        }
+
+        this.localStream = stream;
+        this.micJoined = true;
+        this.openMuted = false;
+        if (this.mode === "ptt") {
+          this.pttActive = this.pttPendingAfterJoin;
+        } else {
+          this.pttActive = false;
+        }
+        this.pttPendingAfterJoin = false;
+        this.applyLocalTrackEnabled();
+        this.startVad(stream);
+
+        // Attach local audio track to any already-open peer connections
+        await this.attachLocalTrackToAllPeers();
+
+        if (this.lastRoomState && this.mySessionId) {
+          this.syncRoomPeers(this.lastRoomState, this.mySessionId);
+        }
+
+        this.sendCurrentState(true);
+        this.emitUi();
+        return true;
+      } catch (err: unknown) {
+        if (myGen !== this.joinGen) {
+          return false;
+        }
+        this.pttPendingAfterJoin = false;
+        const name = err instanceof Error ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          this.error = "Mic permission denied. Allow microphone access in your browser settings.";
+        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          this.error = "No microphone detected on this device.";
+        } else if (name === "NotReadableError" || name === "TrackStartError") {
+          this.error = "Microphone is busy in another app.";
+        } else {
+          this.error = "Could not start microphone.";
+        }
+        this.emitUi();
+        return false;
+      } finally {
+        if (myGen === this.joinGen) {
+          this.joinPromise = null;
+        }
       }
-      this.pttPendingAfterJoin = false;
-      this.applyLocalTrackEnabled();
-      this.startVad(stream);
-
-      // Attach local audio track to any already-open peer connections
-      await this.attachLocalTrackToAllPeers();
-
-      if (this.lastRoomState && this.mySessionId) {
-        this.syncRoomPeers(this.lastRoomState, this.mySessionId);
-      }
-
-      this.sendCurrentState(true);
-      this.emitUi();
-      return true;
-    } catch (err: unknown) {
-      this.pttPendingAfterJoin = false;
-      const name = err instanceof Error ? err.name : "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        this.error = "Mic permission denied. Allow microphone access in your browser settings.";
-      } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-        this.error = "No microphone detected on this device.";
-      } else if (name === "NotReadableError" || name === "TrackStartError") {
-        this.error = "Microphone is busy in another app.";
-      } else {
-        this.error = "Could not start microphone.";
-      }
-      this.emitUi();
-      return false;
-    }
+    })();
+    this.joinPromise = task;
+    return task;
   }
 
   leaveMic(): void {
+    this.joinGen += 1;
+    this.joinPromise = null;
     this.pttPendingAfterJoin = false;
     this.stopVad();
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         try {
+          track.onended = null;
           track.stop();
         } catch {
           // ignore
@@ -352,6 +395,7 @@ export class VoiceManager {
     writeLocal(STORAGE_KEYS.VOICE_MODE, mode);
     this.pttActive = false;
     this.pttPendingAfterJoin = false;
+    this.error = "";
     if (mode === "open") {
       this.openMuted = false;
     }
@@ -533,6 +577,12 @@ export class VoiceManager {
       return;
     }
 
+    if (this.mySessionId && this.mySessionId !== mySessionId) {
+      for (const sid of Array.from(this.peers.keys())) {
+        this.closePeer(sid);
+      }
+      this.lastDesiredPeersSig = "";
+    }
     this.mySessionId = mySessionId;
     const desiredIds: string[] = [];
     state.players.forEach((p) => {
@@ -589,11 +639,50 @@ export class VoiceManager {
     }
   }
 
+  private scheduleNegotiation(entry: PeerEntry): void {
+    const pc = entry.pc;
+    if (entry.makingOffer || pc.signalingState === "closed") return;
+    if (entry.negotiateTimer !== null) return;
+    // Coalesce bursty track/direction changes into a single clean SDP offer
+    entry.negotiateTimer = window.setTimeout(async () => {
+      entry.negotiateTimer = null;
+      if (
+        entry.makingOffer ||
+        pc.signalingState === "closed" ||
+        !this.peers.has(entry.sessionId)
+      ) {
+        return;
+      }
+      try {
+        entry.makingOffer = true;
+        await pc.setLocalDescription();
+        if (pc.localDescription?.sdp) {
+          this.callbacks.sendVoiceSignal({
+            toSessionId: entry.sessionId,
+            kind: "offer",
+            sdp: pc.localDescription.sdp,
+          });
+        }
+      } catch {
+        // Ignore transient negotiation race; polite glare handling resolves it
+      } finally {
+        entry.makingOffer = false;
+      }
+    }, 90);
+  }
+
   private async attachLocalTrackToPeer(entry: PeerEntry, track: MediaStreamTrack): Promise<void> {
     const audioTransceiver = entry.pc
       .getTransceivers()
-      .find((t) => t.sender?.track?.kind === "audio" || t.receiver?.track?.kind === "audio");
+      .find(
+        (t) =>
+          t.currentDirection !== "stopped" &&
+          (t.sender?.track?.kind === "audio" || t.receiver?.track?.kind === "audio"),
+      );
     if (audioTransceiver) {
+      const needsRenegotiation =
+        audioTransceiver.currentDirection !== "sendrecv" &&
+        audioTransceiver.currentDirection !== "sendonly";
       if (audioTransceiver.direction === "recvonly") {
         audioTransceiver.direction = "sendrecv";
       } else if (audioTransceiver.direction === "inactive") {
@@ -601,13 +690,16 @@ export class VoiceManager {
       }
       await audioTransceiver.sender.replaceTrack(track);
       this.capSenderBitrate(audioTransceiver.sender);
+      if (needsRenegotiation) {
+        this.scheduleNegotiation(entry);
+      }
       return;
     }
     const sender = entry.pc.addTrack(track, this.localStream!);
     this.capSenderBitrate(sender);
   }
 
-  private ensurePeer(peerSessionId: string): PeerEntry {
+  private ensurePeer(peerSessionId: string, forIncomingOffer = false): PeerEntry {
     const existing = this.peers.get(peerSessionId);
     if (existing) return existing;
 
@@ -641,7 +733,7 @@ export class VoiceManager {
     if (localTrack && this.localStream) {
       const sender = pc.addTrack(localTrack, this.localStream);
       this.capSenderBitrate(sender);
-    } else if (!entry.polite) {
+    } else if (!forIncomingOffer && !entry.polite) {
       // Impolite peer initiates a recvonly offer so listeners hear friends immediately
       pc.addTransceiver("audio", { direction: "recvonly" });
     }
@@ -674,30 +766,7 @@ export class VoiceManager {
     };
 
     pc.onnegotiationneeded = () => {
-      if (entry.makingOffer || pc.signalingState === "closed") return;
-      if (entry.negotiateTimer !== null) return;
-      // Coalesce bursty track/direction changes into a single clean SDP offer
-      entry.negotiateTimer = window.setTimeout(async () => {
-        entry.negotiateTimer = null;
-        if (entry.makingOffer || pc.signalingState === "closed" || !this.peers.has(peerSessionId)) {
-          return;
-        }
-        try {
-          entry.makingOffer = true;
-          await pc.setLocalDescription();
-          if (pc.localDescription?.sdp) {
-            this.callbacks.sendVoiceSignal({
-              toSessionId: peerSessionId,
-              kind: "offer",
-              sdp: pc.localDescription.sdp,
-            });
-          }
-        } catch {
-          // Ignore transient negotiation race; polite glare handling resolves it
-        } finally {
-          entry.makingOffer = false;
-        }
-      }, 90);
+      this.scheduleNegotiation(entry);
     };
 
     pc.onconnectionstatechange = () => {
@@ -747,7 +816,7 @@ export class VoiceManager {
     if (typeof RTCPeerConnection === "undefined") return;
     if (this.lastRoomState?.isSoloRoom) return;
 
-    const entry = this.ensurePeer(msg.fromSessionId);
+    const entry = this.ensurePeer(msg.fromSessionId, msg.kind === "offer");
     const pc = entry.pc;
     if (pc.signalingState === "closed") return;
 
@@ -761,6 +830,11 @@ export class VoiceManager {
 
         entry.ignoreOffer = !entry.polite && offerCollision;
         if (entry.ignoreOffer) return;
+
+        if (description.type === "offer" && entry.negotiateTimer !== null) {
+          window.clearTimeout(entry.negotiateTimer);
+          entry.negotiateTimer = null;
+        }
 
         await pc.setRemoteDescription(description);
         await this.flushPendingIce(entry);
@@ -806,6 +880,8 @@ export class VoiceManager {
   }
 
   disconnectAll(notifyServer = true): void {
+    this.joinGen += 1;
+    this.joinPromise = null;
     this.pttPendingAfterJoin = false;
     this.stopVad();
     for (const sid of Array.from(this.peers.keys())) {
@@ -814,6 +890,7 @@ export class VoiceManager {
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) {
         try {
+          track.onended = null;
           track.stop();
         } catch {
           // ignore

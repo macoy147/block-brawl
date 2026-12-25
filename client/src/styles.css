@@ -54,7 +54,7 @@ body,
 }
 
 .screen {
-  width: 100vw;
+  width: 100%;
   height: 100vh;
   height: 100dvh;
   display: flex;
@@ -65,6 +65,7 @@ body,
 
 .screen:not(.screen-match) {
   overflow-y: auto;
+  overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -4213,12 +4214,29 @@ body[data-theme="pocket-mono"] .vote-ultra-badge {
 }
 
 .pu-offer-label,
-.touch-offer-pill,
-.attack-banner {
+.touch-offer-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
+}
+
+.attack-banner {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attack-banner.visible {
+  display: inline-block;
+}
+
+.attack-banner .ico,
+.attack-banner .pu-svg-ico {
+  vertical-align: -2px;
+  margin-right: 4px;
 }
 
 .touch-util-btn {
@@ -4699,5 +4717,235 @@ body[data-theme="pop-ink"] .bot-count-btn.selected {
 
   .sync-link-row .btn {
     flex: 1 1 auto;
+  }
+}
+
+/* Interactive animated Home screen background canvas */
+.home-bg-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  z-index: 0;
+  pointer-events: none;
+  display: none;
+}
+
+.home-bg-canvas.is-active {
+  display: block;
+}
+
+#screen-home {
+  position: relative;
+  z-index: 1;
+}
+
+body #screen-home.screen,
+body[data-theme] #screen-home.screen:not(.screen-match) {
+  background: transparent;
+}
+
+body #screen-home.screen::before,
+body[data-theme] #screen-home.screen:not(.screen-match)::before {
+  display: none;
+}
+
+/* Global voice error toast (shown outside Lobby so mic errors are never hidden) */
+.voice-error-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 65;
+  max-width: min(92vw, 440px);
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(244, 63, 94, 0.6);
+  background: rgba(24, 16, 22, 0.94);
+  color: #fecdd3;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+body.touch-ui .voice-error-toast {
+  bottom: 132px;
+}
+
+/* Reliable touch-hold behavior for Push-to-Talk & utility buttons */
+.ptt-btn,
+.touch-util-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Eliminate vertical scrollbar on Home at shorter desktop heights (e.g. 1536×639) */
+@media (max-height: 740px) {
+  #screen-home {
+    padding: 10px 16px;
+  }
+
+  .home-card {
+    padding: 16px 20px 14px;
+    gap: 10px;
+  }
+
+  .brand-badge {
+    margin-bottom: 6px;
+  }
+
+  .brand-blocks {
+    margin-bottom: 6px;
+  }
+
+  .brand h1 {
+    font-size: 26px;
+  }
+
+  .home-card .subtitle {
+    font-size: 12px;
+  }
+
+  .home-card .divider {
+    margin: 0;
+  }
+
+  .home-theme-section {
+    gap: 5px;
+  }
+}
+
+/* Hide desktop keyboard hints on touch-first devices even before JS class toggles */
+@media (hover: none) and (pointer: coarse) {
+  .controls-mini {
+    display: none;
+  }
+}
+
+/* Mobile responsiveness polish across Lobby, Voting, Results, Settings & Leaderboards */
+@media (max-width: 640px) {
+  .lobby-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .lobby-actions .btn {
+    min-width: 0;
+    padding: 9px 8px;
+    font-size: 13px;
+  }
+
+  .play-again-actions {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .play-again-actions #btn-pa-same {
+    grid-column: 1 / -1;
+  }
+
+  .play-again-actions .btn {
+    min-width: 0;
+    padding: 9px 8px;
+    font-size: 13px;
+  }
+
+  .voting-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .vote-powerups-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .bot-count-btn {
+    min-width: 30px;
+    padding: 5px 8px;
+  }
+
+  .settings-touch-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .sync-link-row input {
+    flex: 1 1 100%;
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .lb-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .lb-tab {
+    text-align: center;
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+
+  .lb-select {
+    font-size: 14px;
+  }
+
+  .lb-reset-btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .home-footer-actions {
+    gap: 6px;
+  }
+
+  .home-footer-actions .btn {
+    min-width: 0;
+    padding: 8px 6px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .touch-util-btn {
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Compact touch controls for short landscape phones */
+@media (max-height: 500px) and (pointer: coarse) {
+  .touch-controls {
+    padding: 5px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+    gap: 5px;
+  }
+
+  .touch-btn {
+    height: 42px;
+    font-size: 16px;
+  }
+
+  .touch-util-btn {
+    height: 28px;
   }
 }

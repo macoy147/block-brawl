@@ -257,6 +257,7 @@
     </svg>
 
     <div id="app">
+      <canvas id="home-bg-canvas" class="home-bg-canvas" aria-hidden="true"></canvas>
       <!-- HOME SCREEN -->
       <section id="screen-home" class="screen">
         <div class="card home-card">
@@ -1154,6 +1155,9 @@
           </div>
         </div>
       </div>
+
+      <!-- GLOBAL VOICE ERROR TOAST -->
+      <div id="voice-error-toast" class="voice-error-toast hidden" role="alert"></div>
 
       <!-- RECONNECTING PILL -->
       <div id="overlay-reconnect" class="reconnect-pill hidden">
