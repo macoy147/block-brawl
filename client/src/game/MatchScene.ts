@@ -43,6 +43,7 @@ import {
   type RotationState,
 } from "@block-brawl/shared";
 import { computeMatchLayout, type MatchLayout, type Rect } from "./Layout.js";
+import type { KeybindingsManager } from "../input/Keybindings.js";
 import { DEFAULT_THEME_ID, getTheme, type GameTheme, type ThemeId } from "../theme/themes.js";
 
 export interface OpponentView {
@@ -80,6 +81,7 @@ export interface MatchSceneCallbacks {
   getServerNow: () => number;
   getMySessionId: () => string;
   getRoomState: () => RoomStateView | null;
+  getKeybindings: () => KeybindingsManager;
   isModalOpen: () => boolean;
   isHoldingMatchScreen: () => boolean;
   onPiecePose: (msg: PiecePoseMessage) => void;
@@ -695,16 +697,14 @@ export class MatchScene extends Phaser.Scene {
     this.cycleTarget();
   }
 
-  private getSlotIndexFromEvent(e: KeyboardEvent): number | null {
-    if (e.code.startsWith("Digit")) {
-      const n = Number(e.code.slice(5));
+  private getDefaultEmoteSlot(code: string): number | null {
+    if (code.startsWith("Digit") && code.length === 6) {
+      const n = Number(code.slice(5));
       if (n >= 1 && n <= 9) return n - 1;
-      if (n === 0) return 9;
     }
-    if (e.code.startsWith("Numpad")) {
-      const n = Number(e.code.slice(6));
+    if (code.startsWith("Numpad") && code.length === 7) {
+      const n = Number(code.slice(6));
       if (n >= 1 && n <= 9) return n - 1;
-      if (n === 0) return 9;
     }
     return null;
   }
@@ -716,8 +716,10 @@ export class MatchScene extends Phaser.Scene {
       return;
     }
 
-    // Soundboard (alive: 1..9, 0 -> slots 0..9) or Emotes (eliminated: 1..9 -> ids 1..9)
-    const slotIdx = this.getSlotIndexFromEvent(e);
+    const kb = this.callbacks.getKeybindings();
+
+    // 1) Soundboard (alive: custom slots 0..9) or Emotes (eliminated: 1..9)
+    const slotIdx = kb.resolveSoundboardSlot(e.code);
     if (slotIdx !== null) {
       e.preventDefault();
       if (e.repeat) return;
@@ -729,24 +731,35 @@ export class MatchScene extends Phaser.Scene {
       return;
     }
 
-    // Power-up activation (E / F) and 2nd-item Swap Offer accept (Q)
-    if (e.code === "KeyE" || e.code === "KeyF") {
+    // Eliminated fallback so Digit/Numpad 1..9 still fire emotes even if soundboard keys moved
+    if (this.localEngine && !this.localEngine.alive) {
+      const emoteSlot = this.getDefaultEmoteSlot(e.code);
+      if (emoteSlot !== null && !kb.isCodeAssigned(e.code)) {
+        e.preventDefault();
+        if (!e.repeat) {
+          this.callbacks.onEmoteKey(emoteSlot + 1);
+        }
+        return;
+      }
+    }
+
+    // 2) Custom actions (Hold, Hard Drop, Rotate, Use Item, Swap Offer, Switch Target)
+    const boundAction = kb.resolveAction(e.code);
+    if (boundAction === "usePowerUp") {
       e.preventDefault();
       if (!e.repeat && this.localEngine?.alive) {
         this.callbacks.onUsePowerUp();
       }
       return;
     }
-    if (e.code === "KeyQ") {
+    if (boundAction === "swapOffer") {
       e.preventDefault();
       if (!e.repeat && this.localEngine?.alive) {
         this.callbacks.onReplacePowerUp(true);
       }
       return;
     }
-
-    // Target cycling in Target mode
-    if (e.code === "Tab" && this.attackMode === "target") {
+    if (boundAction === "cycleTarget" && this.attackMode === "target") {
       e.preventDefault();
       if (!e.repeat && this.localEngine?.alive) {
         this.cycleTarget();
@@ -756,6 +769,52 @@ export class MatchScene extends Phaser.Scene {
 
     if (!this.localEngine || !this.localEngine.alive || !this.localEngine.active) return;
 
+    if (boundAction) {
+      switch (boundAction) {
+        case "rotateCw":
+          e.preventDefault();
+          if (!e.repeat && this.localEngine.rotate(1)) {
+            this.callbacks.onPlaySfx("sfx-rotate");
+          }
+          return;
+        case "rotateCcw":
+          e.preventDefault();
+          if (!e.repeat && this.localEngine.rotate(-1)) {
+            this.callbacks.onPlaySfx("sfx-rotate");
+          }
+          return;
+        case "hold": {
+          e.preventDefault();
+          const mods = this.getMyActiveModifiers(this.callbacks.getServerNow());
+          if (!e.repeat && mods.lockHold) {
+            this.abilityBursts.push({
+              kind: "hold_reject",
+              color: 0xf97316,
+              startedAt: performance.now(),
+              durationMs: 260,
+            });
+            return;
+          }
+          if (!e.repeat && !mods.lockHold && this.localEngine.holdPiece(mods.lockHold)) {
+            this.usedHoldThisDrop = true;
+            this.slidePieceIndex = -1;
+            this.slideLastY = -1;
+            this.slideOffset = 0;
+            this.callbacks.onPlaySfx("sfx-rotate");
+          }
+          return;
+        }
+        case "hardDrop":
+          e.preventDefault();
+          if (!e.repeat) {
+            this.performHardDrop();
+          }
+          return;
+      }
+    }
+
+    // 3) Directional flow arrows only (prevents old hard-coded defaults from double-firing after rebind)
+    if (!e.code.startsWith("Arrow")) return;
     const action = mapKeyCodeToFlowAction(e.code, this.activeFlow);
     if (!action) return;
 
@@ -778,40 +837,11 @@ export class MatchScene extends Phaser.Scene {
           this.callbacks.onPlaySfx("sfx-rotate");
         }
         break;
-      case "rotate-ccw":
-        if (!e.repeat && this.localEngine.rotate(-1)) {
-          this.callbacks.onPlaySfx("sfx-rotate");
-        }
-        break;
-      case "hold": {
-        const mods = this.getMyActiveModifiers(this.callbacks.getServerNow());
-        if (!e.repeat && mods.lockHold) {
-          this.abilityBursts.push({
-            kind: "hold_reject",
-            color: 0xf97316,
-            startedAt: performance.now(),
-            durationMs: 260,
-          });
-          break;
-        }
-        if (!e.repeat && !mods.lockHold && this.localEngine.holdPiece(mods.lockHold)) {
-          this.usedHoldThisDrop = true;
-          this.slidePieceIndex = -1;
-          this.slideLastY = -1;
-          this.slideOffset = 0;
-          this.callbacks.onPlaySfx("sfx-rotate");
-        }
-        break;
-      }
-      case "hard-drop":
-        if (!e.repeat) {
-          this.performHardDrop();
-        }
-        break;
     }
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
+    if (!e.code.startsWith("Arrow")) return;
     const action = mapKeyCodeToFlowAction(e.code, this.activeFlow);
     switch (action) {
       case "lateral-neg":
@@ -1102,7 +1132,8 @@ export class MatchScene extends Phaser.Scene {
         if (this.localEngine.isGrounded()) {
           this.slideOffset = 0;
         } else if (this.slideOffset > 0) {
-          this.slideOffset = Math.max(0, this.slideOffset - dt / 85);
+          const glideMs = this.heldSoftDrop ? 45 : 85;
+          this.slideOffset = Math.max(0, this.slideOffset - dt / glideMs);
         }
 
         const poseSig = `${a.type}|${a.x}|${a.y}|${a.rot}`;

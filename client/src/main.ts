@@ -19,7 +19,6 @@ import {
   POWERUPS,
   SOUNDBOARD_CLIPS,
   SOUNDBOARD_PRESETS,
-  SOUNDBOARD_SLOT_KEYS,
   VIDEO_PREF_NONE,
   VIDEO_PREF_RANDOM,
   formatOrdinal,
@@ -42,6 +41,7 @@ import {
   type MapId,
   type MatchShowcaseMessage,
   type MediaCatalog,
+  type PlayerKickedMessage,
   type PlayerStateView,
   type PowerUpEventMessage,
   type PowerUpId,
@@ -55,6 +55,12 @@ import { AudioManager } from "./audio/AudioManager.js";
 import { VoiceManager, type VoiceMode, type VoiceUiSnapshot } from "./audio/VoiceManager.js";
 import { MatchScene } from "./game/MatchScene.js";
 import { HomeBackground } from "./home/HomeBackground.js";
+import {
+  ACTION_BIND_LABELS,
+  ACTION_BIND_ORDER,
+  KeybindingsManager,
+  type ActionBindId,
+} from "./input/Keybindings.js";
 import { VideoShowcaseController } from "./media/VideoShowcaseController.js";
 import { NetworkClient, formatJoinError } from "./network/NetworkClient.js";
 import {
@@ -305,7 +311,8 @@ const settingsVoiceHint = $<HTMLElement>("settings-voice-hint");
 const settingsVoicePeersSection = $<HTMLElement>("settings-voice-peers-section");
 const settingsVoicePeers = $<HTMLElement>("settings-voice-peers");
 const settingsTouchMode = $<HTMLElement>("settings-touch-mode");
-const syncSection = $<HTMLElement>("sync-section");
+const settingsTabs = $<HTMLElement>("settings-tabs");
+const settingsScroll = overlaySettings.querySelector<HTMLElement>(".settings-scroll");
 const syncCodeDisplay = $<HTMLElement>("sync-code-display");
 const btnSyncCopy = $<HTMLButtonElement>("btn-sync-copy");
 const btnSyncQr = $<HTMLButtonElement>("btn-sync-qr");
@@ -314,6 +321,16 @@ const syncQrWrap = $<HTMLElement>("sync-qr-wrap");
 const syncQrImg = $<HTMLImageElement>("sync-qr-img");
 const inputSyncCode = $<HTMLInputElement>("input-sync-code");
 const btnSyncApply = $<HTMLButtonElement>("btn-sync-apply");
+const homeKbdRotCcw = $<HTMLElement>("home-kbd-rot-ccw");
+const homeKbdHard = $<HTMLElement>("home-kbd-hard");
+const homeKbdHold = $<HTMLElement>("home-kbd-hold");
+const homeKbdSb = $<HTMLElement>("home-kbd-sb");
+const homeKbdItem = $<HTMLElement>("home-kbd-item");
+const puUseKbd = $<HTMLElement>("pu-use-kbd");
+const kbActionsGrid = $<HTMLElement>("kb-actions-grid");
+const kbSoundboardGrid = $<HTMLElement>("kb-soundboard-grid");
+const btnKbReset = $<HTMLButtonElement>("btn-kb-reset");
+const kbStatusMsg = $<HTMLElement>("kb-status-msg");
 const btnSyncReset = $<HTMLButtonElement>("btn-sync-reset");
 const syncStatusMsg = $<HTMLElement>("sync-status-msg");
 const sbLoadoutCount = $<HTMLElement>("sb-loadout-count");
@@ -330,8 +347,11 @@ const btnSettingsVideoClose = $<HTMLButtonElement>("btn-settings-video-close");
 const settingsVideoPreviewEl = $<HTMLVideoElement>("settings-video-preview-el");
 
 const overlayReconnect = $<HTMLElement>("overlay-reconnect");
+const roomNoticeToast = $<HTMLElement>("room-notice-toast");
 const voiceErrorToast = $<HTMLElement>("voice-error-toast");
 const overlayClosed = $<HTMLElement>("overlay-closed");
+const overlayClosedIcon = document.getElementById("overlay-closed-icon") as unknown as SVGSVGElement;
+const overlayClosedTitle = $<HTMLElement>("overlay-closed-title");
 const overlayClosedMsg = $<HTMLElement>("overlay-closed-msg");
 const btnClosedRejoin = $<HTMLButtonElement>("btn-closed-rejoin");
 const btnClosedHome = $<HTMLButtonElement>("btn-closed-home");
@@ -341,9 +361,62 @@ type TouchMode = "auto" | "on" | "off";
 
 const net = new NetworkClient();
 const audio = new AudioManager();
+const keybindings = new KeybindingsManager();
+type RebindTarget = { kind: "action"; id: ActionBindId } | { kind: "soundboard"; slot: number };
+let activeRebindTarget: RebindTarget | null = null;
+let kbStatusTimer: number | null = null;
 let lastSettingsPeersSig = "";
 let lastVoiceUiSig = "";
 let lastMatchMetaSig = "";
+let roomNoticeTimer: number | null = null;
+let armedKickSessionId = "";
+let armedKickTimer: number | null = null;
+
+function showRoomNotice(message: string): void {
+  roomNoticeToast.textContent = message;
+  roomNoticeToast.classList.remove("hidden");
+  if (roomNoticeTimer !== null) window.clearTimeout(roomNoticeTimer);
+  roomNoticeTimer = window.setTimeout(() => {
+    roomNoticeTimer = null;
+    roomNoticeToast.classList.add("hidden");
+  }, 3200);
+}
+
+function clearKickConfirm(): void {
+  armedKickSessionId = "";
+  if (armedKickTimer !== null) {
+    window.clearTimeout(armedKickTimer);
+    armedKickTimer = null;
+  }
+}
+
+function triggerKickButton(targetSessionId: string, state: RoomStateView): void {
+  if (armedKickSessionId === targetSessionId) {
+    clearKickConfirm();
+    net.sendKickPlayer(targetSessionId);
+  } else {
+    clearKickConfirm();
+    armedKickSessionId = targetSessionId;
+    armedKickTimer = window.setTimeout(() => {
+      armedKickTimer = null;
+      armedKickSessionId = "";
+      if (currentState?.phase === "lobby") {
+        lastLobbySig = "";
+        renderLobby(currentState);
+      } else if (currentState?.phase === "results") {
+        lastResultsSig = "";
+        renderResults(currentState);
+      }
+    }, 3500);
+  }
+  if (state.phase === "lobby") {
+    lastLobbySig = "";
+    renderLobby(state);
+  } else if (state.phase === "results") {
+    lastResultsSig = "";
+    renderResults(state);
+  }
+}
 
 const voice = new VoiceManager({
   sendVoiceState: (msg) => net.sendVoiceState(msg),
@@ -612,6 +685,7 @@ const sceneInstance = new MatchScene({
   getServerNow: () => net.serverNow(),
   getMySessionId: () => net.sessionId,
   getRoomState: () => currentState,
+  getKeybindings: () => keybindings,
   isModalOpen: () =>
     !overlaySettings.classList.contains("hidden") ||
     !overlayLeaderboards.classList.contains("hidden") ||
@@ -764,7 +838,8 @@ function initThemePickers(): void {
   applyTheme(activeThemeId, false, false);
 }
 initThemePickers();
-homeBg.setActive(currentScreen === "home");
+const isAnimatedBgScreen = (name: ScreenName): boolean => name === "home" || name === "lobby";
+homeBg.setActive(isAnimatedBgScreen(currentScreen));
 
 function syncPhaserSize(): void {
   if (!game) return;
@@ -1029,7 +1104,7 @@ function renderTouchTray(force = false): void {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `touch-tray-btn ${onCooldown ? "cooldown" : ""}`;
-      btn.textContent = `${SOUNDBOARD_SLOT_KEYS[i]} · ${clipName}`;
+      btn.textContent = `${keybindings.getSoundboardLabel(i)} · ${clipName}`;
       btn.addEventListener("click", () => {
         audio.unlock();
         net.sendSoundboard(clipId);
@@ -1123,6 +1198,7 @@ function renderVoiceUi(snap: VoiceUiSnapshot, force = false): void {
   settingsBtnMuteVoice.classList.toggle("muted", snap.deafened);
   setBtnLabel(settingsBtnMuteVoice, snap.deafened ? "VC OFF" : "VC");
 
+  const pttLabel = keybindings.getActionLabel("ptt");
   const modeButtons = [
     ...Array.from(lobbyVoiceMode.querySelectorAll<HTMLButtonElement>(".seg-btn")),
     ...Array.from(settingsVoiceMode.querySelectorAll<HTMLButtonElement>(".seg-btn")),
@@ -1131,10 +1207,15 @@ function renderVoiceUi(snap: VoiceUiSnapshot, force = false): void {
     const active = btn.dataset.voiceMode === snap.mode;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", String(active));
+    if (btn.dataset.voiceMode === "ptt") {
+      btn.textContent = btn.closest("#lobby-voice-mode")
+        ? `PTT (${pttLabel})`
+        : `Push-to-Talk (${pttLabel})`;
+    }
   }
   settingsVoiceHint.textContent =
     snap.mode === "ptt"
-      ? "Push-to-Talk: hold V key or Talk button to speak."
+      ? `Push-to-Talk: hold ${pttLabel} key or Talk button to speak.`
       : "Open Mic: click Mic to mute or unmute.";
 
   const isPtt = snap.mode === "ptt";
@@ -1372,9 +1453,10 @@ settingsBtnMuteVoice.addEventListener("click", () => {
   settingsBtnMuteVoice.blur();
 });
 
-// Desktop Push-to-Talk key (V) — never triggers while typing in inputs, always releases on blur/hide
+// Desktop Push-to-Talk key (customizable in Settings) — never triggers while typing or rebinding
 window.addEventListener("keydown", (e) => {
-  if (e.code !== "KeyV" || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (activeRebindTarget !== null) return;
+  if (e.code !== keybindings.getActionCode("ptt") || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (!currentState || currentState.isSoloRoom || voice.getMode() !== "ptt") return;
   const target = e.target as HTMLElement | null;
   if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT")) {
@@ -1383,7 +1465,7 @@ window.addEventListener("keydown", (e) => {
   voice.setPttPressed(true);
 });
 window.addEventListener("keyup", (e) => {
-  if (e.code === "KeyV") {
+  if (e.code === keybindings.getActionCode("ptt")) {
     voice.setPttPressed(false);
   }
 });
@@ -1502,7 +1584,7 @@ btnLobbyVideoPreview.addEventListener("click", () => {
     mediaCatalog.videos.find((v) => v.id === selectedVideoId) ??
     (selectedVideoId === VIDEO_PREF_RANDOM ? mediaCatalog.videos[0] : undefined);
   if (!clip) return;
-  openSettingsModal();
+  openSettingsModal("media");
   previewSettingsVideo(clip);
   btnLobbyVideoPreview.blur();
 });
@@ -1611,9 +1693,171 @@ function renderSoundboardPicker(): void {
     const slotIdx = loadout.indexOf(clipId);
     const selected = slotIdx !== -1;
     ref.card.classList.toggle("selected", selected);
-    ref.badge.textContent = selected ? SOUNDBOARD_SLOT_KEYS[slotIdx] : "+";
+    ref.badge.textContent = selected ? keybindings.getSoundboardLabel(slotIdx) : "+";
+  }
+  renderKeybindingsDom();
+}
+
+function showKbStatus(msg: string, tone: "ok" | "info" | "error"): void {
+  kbStatusMsg.textContent = msg;
+  kbStatusMsg.classList.remove("hidden", "is-ok", "is-info", "is-error");
+  kbStatusMsg.classList.add(`is-${tone}`);
+  if (kbStatusTimer !== null) window.clearTimeout(kbStatusTimer);
+  kbStatusTimer = window.setTimeout(() => {
+    kbStatusTimer = null;
+    kbStatusMsg.classList.add("hidden");
+  }, 4200);
+}
+
+function renderKeybindingsDom(): void {
+  kbActionsGrid.innerHTML = "";
+  for (const id of ACTION_BIND_ORDER) {
+    const row = document.createElement("div");
+    row.className = "kb-row";
+    const meta = document.createElement("div");
+    meta.className = "kb-row-meta";
+    const lbl = document.createElement("span");
+    lbl.className = "kb-row-label";
+    lbl.textContent = ACTION_BIND_LABELS[id];
+    meta.appendChild(lbl);
+
+    const isListening =
+      activeRebindTarget?.kind === "action" && activeRebindTarget.id === id;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `kb-key-btn${isListening ? " is-listening" : ""}`;
+    btn.dataset.kbAction = id;
+    btn.textContent = isListening ? "Press key..." : keybindings.getActionLabel(id);
+    btn.addEventListener("click", () => {
+      activeRebindTarget = isListening ? null : { kind: "action", id };
+      renderKeybindingsDom();
+      if (!isListening) {
+        showKbStatus(`Press a new key for ${ACTION_BIND_LABELS[id]} (Esc cancels).`, "info");
+      }
+      btn.blur();
+    });
+
+    row.append(meta, btn);
+    kbActionsGrid.appendChild(row);
+  }
+
+  kbSoundboardGrid.innerHTML = "";
+  const loadout = audio.soundboardLoadout;
+  for (let slot = 0; slot < MAX_SOUNDBOARD_SLOTS; slot++) {
+    const row = document.createElement("div");
+    row.className = "kb-row";
+    const meta = document.createElement("div");
+    meta.className = "kb-row-meta";
+    const lbl = document.createElement("span");
+    lbl.className = "kb-row-label";
+    lbl.textContent = `Sound ${slot + 1}`;
+    const sub = document.createElement("span");
+    sub.className = "kb-row-sub";
+    const clipId = loadout[slot];
+    sub.textContent = clipId !== undefined
+      ? (audio.getSoundboardDisplayName(clipId) || "Assigned")
+      : "Empty slot";
+    meta.append(lbl, sub);
+
+    const isListening =
+      activeRebindTarget?.kind === "soundboard" && activeRebindTarget.slot === slot;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `kb-key-btn${isListening ? " is-listening" : ""}`;
+    btn.dataset.kbSlot = String(slot);
+    btn.textContent = isListening ? "Press key..." : keybindings.getSoundboardLabel(slot);
+    btn.addEventListener("click", () => {
+      activeRebindTarget = isListening ? null : { kind: "soundboard", slot };
+      renderKeybindingsDom();
+      if (!isListening) {
+        showKbStatus(`Press a new key for Sound ${slot + 1} (Esc cancels).`, "info");
+      }
+      btn.blur();
+    });
+
+    row.append(meta, btn);
+    kbSoundboardGrid.appendChild(row);
   }
 }
+
+function syncKeybindingDisplays(): void {
+  homeKbdRotCcw.textContent = keybindings.getActionLabel("rotateCcw");
+  homeKbdHard.textContent = keybindings.getActionLabel("hardDrop");
+  homeKbdHold.textContent = keybindings.getActionLabel("hold");
+  homeKbdItem.textContent = keybindings.getActionLabel("usePowerUp");
+  const sbFirst = keybindings.getSoundboardLabel(0);
+  const sbLast = keybindings.getSoundboardLabel(9);
+  const isDefaultSb =
+    keybindings.getSoundboardCode(0) === "Digit1" &&
+    keybindings.getSoundboardCode(9) === "Digit0";
+  homeKbdSb.textContent = isDefaultSb ? "1–0" : `${sbFirst}…${sbLast}`;
+
+  puUseKbd.textContent = keybindings.getActionLabel("usePowerUp");
+  btnOfferSwap.textContent = `Swap (${keybindings.getActionLabel("swapOffer")})`;
+  btnUsePowerUp.title = `Use held power-up (${keybindings.getActionLabel("usePowerUp")})`;
+
+  renderVoiceUi(voice.getSnapshot());
+  renderSoundboardPicker();
+  renderBottomKeybar(true);
+  if (trayOpen) renderTouchTray(true);
+}
+
+btnKbReset.addEventListener("click", () => {
+  activeRebindTarget = null;
+  keybindings.resetDefaults();
+  syncKeybindingDisplays();
+  showKbStatus("Reset all keys to defaults.", "ok");
+  btnKbReset.blur();
+});
+
+// Capture-phase listener so rebinding grabs any key cleanly without firing shortcuts or closing Settings
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (!activeRebindTarget) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat) return;
+
+    if (e.code === "Escape") {
+      activeRebindTarget = null;
+      renderKeybindingsDom();
+      showKbStatus("Key change cancelled.", "info");
+      return;
+    }
+
+    const target = activeRebindTarget;
+    const res =
+      target.kind === "action"
+        ? keybindings.rebindAction(target.id, e.code)
+        : keybindings.rebindSoundboardSlot(target.slot, e.code);
+
+    if (!res.ok) {
+      showKbStatus(res.error || "That key cannot be bound.", "error");
+      return;
+    }
+
+    const targetLabel =
+      target.kind === "action"
+        ? ACTION_BIND_LABELS[target.id]
+        : `Sound ${target.slot + 1}`;
+    const boundLabel =
+      target.kind === "action"
+        ? keybindings.getActionLabel(target.id)
+        : keybindings.getSoundboardLabel(target.slot);
+
+    activeRebindTarget = null;
+    syncKeybindingDisplays();
+    if (res.swappedWith) {
+      showKbStatus(`Swapped ${targetLabel} (${boundLabel}) ↔ ${res.swappedWith}.`, "ok");
+    } else {
+      showKbStatus(`Bound ${targetLabel} to ${boundLabel}.`, "ok");
+    }
+  },
+  true,
+);
+
+syncKeybindingDisplays();
 
 function createSoundCard(
   clipId: SoundboardClipId,
@@ -1764,7 +2008,37 @@ fetch("/api/media")
   })
   .catch(() => {});
 
-function openSettingsModal(): void {
+type SettingsTab = "audio" | "controls" | "soundboard" | "media" | "sync";
+
+function setSettingsTab(tab: SettingsTab): void {
+  if (tab !== "controls") {
+    activeRebindTarget = null;
+    renderKeybindingsDom();
+  }
+  if (tab !== "media") {
+    stopSettingsVideoPreview();
+  }
+  settingsTabs.querySelectorAll<HTMLButtonElement>(".settings-tab").forEach((btn) => {
+    const active = btn.dataset.settingsTab === tab;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", String(active));
+  });
+  overlaySettings.querySelectorAll<HTMLElement>(".settings-panel").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.settingsPanel !== tab);
+  });
+  if (settingsScroll) settingsScroll.scrollTop = 0;
+}
+
+settingsTabs.querySelectorAll<HTMLButtonElement>(".settings-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.settingsTab as SettingsTab | undefined;
+    if (!tab) return;
+    setSettingsTab(tab);
+    btn.blur();
+  });
+});
+
+function openSettingsModal(initialTab: SettingsTab = "audio"): void {
   audio.unlock();
   syncAudioControls();
   renderVoiceUi(voice.getSnapshot());
@@ -1777,6 +2051,7 @@ function openSettingsModal(): void {
   renderSyncCodeUi();
   renderSoundboardPicker();
   sbSettingsHint.classList.add("hidden");
+  setSettingsTab(initialTab);
   overlaySettings.classList.remove("hidden");
 }
 
@@ -1905,14 +2180,12 @@ btnSyncReset.addEventListener("click", () => {
 
 btnLbSync.addEventListener("click", () => {
   closeLeaderboardsModal();
-  openSettingsModal();
-  requestAnimationFrame(() => {
-    syncSection.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
+  openSettingsModal("sync");
   btnLbSync.blur();
 });
 
 function closeSettingsModal(): void {
+  activeRebindTarget = null;
   stopSettingsVideoPreview();
   overlaySettings.classList.add("hidden");
   if (currentScreen === "match") {
@@ -2286,7 +2559,7 @@ for (const sel of [lbFilterMap, lbFilterDiff, lbFilterFlow, lbFilterPowerUps]) {
 }
 
 function showScreen(name: ScreenName): void {
-  homeBg.setActive(name === "home");
+  homeBg.setActive(isAnimatedBgScreen(name));
   const changed = currentScreen !== name;
   currentScreen = name;
   if (!changed && !(name === "match" && !game)) {
@@ -2339,6 +2612,7 @@ function resetToHome(): void {
   clearTouchPressedStates();
   localFlowPick = "";
   matchScene.reset();
+  clearKickConfirm();
   showScreen("home");
 }
 
@@ -2472,6 +2746,9 @@ function attachNetworkHandlers() {
         }
       }
     },
+    onPlayerKicked: (msg: PlayerKickedMessage) => {
+      showRoomNotice(`${msg.kickedBy} kicked ${msg.name} from the room.`);
+    },
     onVoiceSignal: (msg: VoiceSignalRelayMessage) => {
       void voice.handleSignal(msg);
     },
@@ -2487,10 +2764,13 @@ function attachNetworkHandlers() {
       voice.sendCurrentState(true);
     },
     onLeave: (_code: number, serverClosed: boolean, reason: string) => {
-      const canRejoin = !net.wasExplicitServerClose() && net.canRetryLastRoom();
+      const wasKicked = net.wasKickedFromRoom();
+      const canRejoin = !wasKicked && !net.wasExplicitServerClose() && net.canRetryLastRoom();
       overlayReconnect.classList.add("hidden");
       resetToHome();
       if (serverClosed) {
+        setSvgUseHref(overlayClosedIcon, wasKicked ? "ico-user-x" : "ico-wifi-off");
+        overlayClosedTitle.textContent = wasKicked ? "Removed from Room" : "Connection Ended";
         overlayClosedMsg.textContent = reason;
         btnClosedRejoin.classList.toggle("hidden", !canRejoin);
         btnClosedRejoin.disabled = false;
@@ -2807,6 +3087,9 @@ function renderForPhase(state: RoomStateView): void {
   if (state.phase !== "playing") {
     clearTouchPressedStates();
   }
+  if (state.phase !== "lobby" && state.phase !== "results") {
+    clearKickConfirm();
+  }
   renderVoiceUi(voice.getSnapshot());
 
   switch (state.phase) {
@@ -2874,12 +3157,13 @@ function renderLobby(state: RoomStateView): void {
   void updateQrCode(code);
 
   const players = getSortedPlayers(state);
-  const sig = `${code}|${players.map((p) => `${p.sessionId}:${p.name}:${p.colorIndex}:${p.isHost}:${p.ready}:${p.videoId}:${p.voiceJoined}:${p.voiceMuted}:${p.voiceSpeaking}:${voice.isPeerMuted(p.sessionId)}`).join(",")}`;
+  const myId = net.sessionId;
+  const meInLobby = state.players.get(myId);
+  const amHost = Boolean(meInLobby?.isHost) && !state.isSoloRoom;
+  const sig = `${code}|${amHost}|${armedKickSessionId}|${players.map((p) => `${p.sessionId}:${p.name}:${p.colorIndex}:${p.isHost}:${p.ready}:${p.videoId}:${p.voiceJoined}:${p.voiceMuted}:${p.voiceSpeaking}:${voice.isPeerMuted(p.sessionId)}`).join(",")}`;
   if (sig === lastLobbySig) return;
   lastLobbySig = sig;
 
-  const myId = net.sessionId;
-  const meInLobby = state.players.get(myId);
   if (meInLobby?.videoId && meInLobby.videoId !== selectedVideoId) {
     selectedVideoId = meInLobby.videoId;
     writeLocal(STORAGE_KEYS.VIDEO_PREF, selectedVideoId);
@@ -2962,6 +3246,25 @@ function renderLobby(state: RoomStateView): void {
     badge.textContent = p.ready ? "Ready" : "Waiting";
     right.appendChild(badge);
 
+    if (amHost && p.sessionId !== myId && !p.isBot) {
+      const armed = armedKickSessionId === p.sessionId;
+      const kickBtn = document.createElement("button");
+      kickBtn.type = "button";
+      kickBtn.className = `icon-btn kick-btn${armed ? " is-armed" : ""}`;
+      kickBtn.title = armed ? `Click again to kick ${p.name}` : `Kick ${p.name} from room`;
+      kickBtn.setAttribute(
+        "aria-label",
+        armed ? `Confirm kick ${p.name}` : `Kick ${p.name} from room`,
+      );
+      kickBtn.appendChild(makeIconSvg("ico-user-x", "ico ico-xs"));
+      kickBtn.appendChild(document.createTextNode(armed ? "Kick?" : "Kick"));
+      kickBtn.addEventListener("click", () => {
+        triggerKickButton(p.sessionId, state);
+        kickBtn.blur();
+      });
+      right.appendChild(kickBtn);
+    }
+
     li.appendChild(left);
     li.appendChild(right);
     lobbyPlayers.appendChild(li);
@@ -3003,7 +3306,7 @@ function buildVoteGroupDom(
     meta.className = "vote-option-meta";
     const pickedMark = document.createElement("span");
     pickedMark.className = "vote-picked-mark";
-    pickedMark.textContent = "✓ YOUR VOTE";
+    pickedMark.textContent = "✓";
     const countEl = document.createElement("span");
     countEl.className = "muted";
     meta.appendChild(pickedMark);
@@ -3046,7 +3349,7 @@ function initVotingDom(): void {
       id,
       title: MAPS[id].label,
       desc: MAPS[id].description,
-      badge: MAPS[id].isUltra ? "AMP ×1.5" : undefined,
+      badge: MAPS[id].isUltra ? "1.5×" : undefined,
     })),
     (mapId) => {
       localVotes.mapId = mapId;
@@ -3336,9 +3639,9 @@ function renderVoting(state: RoomStateView): void {
   votingTitle.textContent = isSolo ? "Choose Practice Settings" : "Vote for Match Settings";
   votingSubtitle.textContent = isSolo
     ? effectiveBotCount > 0
-      ? `Practice against ${effectiveBotCount} ${diffLabel} ${effectiveBotCount === 1 ? "bot" : "bots"} — Attack Mode & Power-Ups unlocked!`
-      : "Click a Map, Difficulty, and Flow — or add Practice Bots to battle AI!"
-    : "Click one choice in each column. Most votes wins; ties break at random.";
+      ? `Practice vs ${effectiveBotCount} ${diffLabel} ${effectiveBotCount === 1 ? "bot" : "bots"} — Attack Mode & Power-Ups enabled.`
+      : "Pick a Map, Difficulty, and Flow, or add Practice Bots below."
+    : "Pick one choice in each column. Most votes wins; ties break at random.";
 
   votingSoloActions.classList.toggle("hidden", !isSolo);
   voteGroupBots.classList.toggle("hidden", !isSoloRoom);
@@ -3497,7 +3800,7 @@ function renderBottomKeybar(force = false): void {
       chip.className = `key-chip ${onCooldown ? "cooldown" : ""}`;
       const knum = document.createElement("span");
       knum.className = "knum";
-      knum.textContent = SOUNDBOARD_SLOT_KEYS[i];
+      knum.textContent = keybindings.getSoundboardLabel(i);
       chip.appendChild(knum);
       chip.appendChild(document.createTextNode(clipName));
       keybarItems.appendChild(chip);
@@ -3508,11 +3811,12 @@ function renderBottomKeybar(force = false): void {
       empty.textContent = "No sounds selected — open Settings to pick up to 10";
       keybarItems.appendChild(empty);
     }
+    const targetKey = keybindings.getActionLabel("cycleTarget");
     keybarHint.textContent = onCooldown
       ? `Sound cooldown: ${cdSec}s`
       : isTarget
-        ? "Tab / Click: Target · 1–0: Sound"
-        : "1–0: Soundboard";
+        ? `${targetKey} / Click: Target`
+        : "Soundboard";
   } else {
     for (const emote of EMOTES) {
       const chip = document.createElement("span");
@@ -3589,7 +3893,8 @@ function renderResults(state: RoomStateView): void {
     resultsPrevSettings.appendChild(chip);
   }
 
-  const sig = `${net.sessionId}|${isSolo}|${state.winnerId}|${state.winnerName}|${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${players.map((p) => `${p.sessionId}:${p.name}:${p.placement}:${p.linesCleared}:${p.rowsSent}:${p.score}:${p.survivalMs}:${p.playAgainVote}:${p.connected}`).join(",")}`;
+  const amHostInResults = Boolean(me?.isHost) && !isSoloRoom;
+  const sig = `${net.sessionId}|${isSolo}|${amHostInResults}|${armedKickSessionId}|${state.winnerId}|${state.winnerName}|${state.mapId}|${state.difficultyId}|${state.attackMode}|${state.flowMode}|${players.map((p) => `${p.sessionId}:${p.name}:${p.placement}:${p.linesCleared}:${p.rowsSent}:${p.score}:${p.survivalMs}:${p.playAgainVote}:${p.connected}`).join(",")}`;
   if (sig === lastResultsSig) return;
   lastResultsSig = sig;
 
@@ -3606,17 +3911,16 @@ function renderResults(state: RoomStateView): void {
   } else if (me && (myPlace === 1 || state.winnerId === net.sessionId)) {
     resultsHero.classList.add("is-winner");
     setHeroIcon("ico-trophy");
-    resultsRankBadge.textContent = `1ST OF ${totalPlayers} · WINNER`;
-    resultsTitle.textContent = "WINNER!";
+    resultsRankBadge.textContent = `1ST OF ${totalPlayers}`;
+    resultsTitle.textContent = "Victory";
     resultsSubtitle.textContent = `Final Score: ${me.score.toLocaleString()} · ${me.linesCleared} lines · ${me.rowsSent} rows sent`;
   } else if (me && myPlace >= 2) {
     resultsHero.classList.add(
       myPlace === 2 ? "is-second" : myPlace === 3 ? "is-third" : "is-loser",
     );
     setHeroIcon(myPlace <= 3 ? "ico-medal" : "ico-shield");
-    const ord = formatOrdinal(myPlace).toUpperCase();
-    resultsRankBadge.textContent = `PLACED ${ord} OF ${totalPlayers}`;
-    resultsTitle.textContent = `${ord} PLACE`;
+    resultsRankBadge.textContent = `RANK ${myPlace} OF ${totalPlayers}`;
+    resultsTitle.textContent = `${formatOrdinal(myPlace)} Place`;
     resultsSubtitle.textContent = `Your Score: ${me.score.toLocaleString()} · Winner: ${state.winnerName || "—"}`;
   } else {
     resultsHero.classList.add("is-winner");
@@ -3706,7 +4010,24 @@ function renderResults(state: RoomStateView): void {
         v === "same" ? "Same" : v === "revote" || v === "yes" ? "Vote Again" : v === "no" ? "No" : "...";
       const chip = document.createElement("span");
       chip.className = `pa-chip ${cls}`;
-      chip.textContent = `${p.name}: ${label}`;
+      chip.appendChild(document.createTextNode(`${p.name}: ${label}`));
+      if (amHostInResults && p.sessionId !== net.sessionId) {
+        const armed = armedKickSessionId === p.sessionId;
+        const kickBtn = document.createElement("button");
+        kickBtn.type = "button";
+        kickBtn.className = `pa-kick-btn${armed ? " is-armed" : ""}`;
+        kickBtn.title = armed ? `Click again to kick ${p.name}` : `Kick ${p.name} from room`;
+        kickBtn.setAttribute(
+          "aria-label",
+          armed ? `Confirm kick ${p.name}` : `Kick ${p.name} from room`,
+        );
+        kickBtn.textContent = armed ? "Kick?" : "Kick";
+        kickBtn.addEventListener("click", () => {
+          triggerKickButton(p.sessionId, state);
+          kickBtn.blur();
+        });
+        chip.appendChild(kickBtn);
+      }
       playAgainVotes.appendChild(chip);
     }
   }

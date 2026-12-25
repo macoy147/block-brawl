@@ -259,10 +259,10 @@ describe("BoardEngine", () => {
     expect(sd.active!.softDropCells).toBe(2);
     expect(sd.gravityTimerMs).toBe(0);
 
-    // Holding soft drop slides smoothly (~130ms per row on Normal)
-    sd.tick(60, 1076, true, true);
+    // Holding soft drop slides smoothly (~55ms per row on Normal)
+    sd.tick(30, 1046, true, true);
     expect(sd.active!.y).toBe(startY + 2);
-    sd.tick(75, 1151, true, true);
+    sd.tick(30, 1076, true, true);
     expect(sd.active!.y).toBe(startY + 3);
   });
 });

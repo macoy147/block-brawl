@@ -19,6 +19,7 @@ export const STORAGE_KEYS = {
   VOICE_MODE: "bb_voice_mode",
   VOICE_VOL: "bb_voice_vol",
   VOICE_DEAFEN: "bb_voice_deafen",
+  KEYBINDINGS: "bb_keybindings",
 } as const;
 
 const ROOM_IDENTITY_TTL_MS = 2 * 60 * 60 * 1000;
@@ -140,6 +141,16 @@ function readIdentityMap(): Record<string, StoredIdentityEntry> {
 }
 
 /**
+ * Remember the server-assigned playerId for a specific room inside this tab's sessionStorage,
+ * keeping same-browser multi-tab identities distinct even when localStorage is shared.
+ */
+export function rememberTabRoomPlayerId(roomCode: string, playerId: string): void {
+  const key = roomCode.trim().toUpperCase();
+  if (!key || !playerId) return;
+  writeSession(`bb_room_tab_pid_${key}`, playerId);
+}
+
+/**
  * Remember playerId per room code in localStorage so even closing a mobile browser tab
  * and re-entering the room code rebinds the player's saved match state.
  */
@@ -155,6 +166,8 @@ export function rememberRoomIdentity(roomCode: string, playerId: string): void {
 export function getPlayerIdForRoom(roomCode: string): string {
   const key = roomCode.trim().toUpperCase();
   if (key) {
+    const tabRoomPid = readSession(`bb_room_tab_pid_${key}`);
+    if (tabRoomPid) return tabRoomPid;
     const map = readIdentityMap();
     const remembered = map[key]?.playerId;
     if (remembered) return remembered;

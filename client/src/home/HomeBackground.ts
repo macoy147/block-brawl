@@ -64,7 +64,11 @@ export class HomeBackground {
   private readonly onPointerDown = (e: PointerEvent): void => {
     if (this.reducedMotion || !this.active || !this.scene) return;
     const target = e.target as HTMLElement | null;
-    if (target && typeof target.closest === "function" && target.closest(".home-card")) {
+    if (
+      target &&
+      typeof target.closest === "function" &&
+      target.closest(".home-card, .card, .lobby-header, .modal-backdrop")
+    ) {
       return;
     }
     this.targetX = e.clientX;

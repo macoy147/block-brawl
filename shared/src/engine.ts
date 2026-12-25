@@ -334,7 +334,7 @@ export class BoardEngine {
 
     const baseInterval = this.getGravityIntervalMs(gravityMultiplier);
     const interval = softDropHeld
-      ? Math.min(baseInterval, Math.max(95, Math.min(baseInterval / 4, 130)))
+      ? Math.min(baseInterval, Math.max(40, Math.min(baseInterval / 10, 55)))
       : baseInterval;
     let movedDown = false;
 

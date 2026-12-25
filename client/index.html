@@ -152,6 +152,12 @@
           <circle cx="12" cy="8" r="4"/>
           <path d="M4 20a8 8 0 0 1 16 0"/>
         </symbol>
+        <symbol id="ico-user-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <line x1="17" y1="8" x2="22" y2="13"/>
+          <line x1="22" y1="8" x2="17" y2="13"/>
+        </symbol>
         <symbol id="ico-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="7.5" cy="15.5" r="4.5"/>
           <path d="m21 2-9.6 9.6"/>
@@ -262,7 +268,6 @@
       <section id="screen-home" class="screen">
         <div class="card home-card">
           <div class="brand">
-            <span class="brand-badge">LAN · ONLINE · 1–8 PLAYERS</span>
             <div class="brand-blocks" aria-hidden="true">
               <span style="background:#2ec4d6"></span>
               <span style="background:#a855f7"></span>
@@ -270,7 +275,7 @@
               <span style="background:#f43f5e"></span>
             </div>
             <h1>BLOCK BRAWL</h1>
-            <p class="subtitle">Multiplayer falling-block battle arena</p>
+            <p class="subtitle">LAN &amp; online · 1–8 players</p>
           </div>
 
           <div class="form-group">
@@ -330,12 +335,12 @@
 
           <div class="controls-mini">
             <span><kbd>←</kbd><kbd>→</kbd> Move</span>
-            <span><kbd>↑</kbd>/<kbd>Z</kbd> Rotate</span>
+            <span><kbd>↑</kbd>/<kbd id="home-kbd-rot-ccw">Z</kbd> Rotate</span>
             <span><kbd>↓</kbd> Soft</span>
-            <span><kbd>Space</kbd> Hard</span>
-            <span><kbd>C</kbd> Hold</span>
-            <span><kbd>E</kbd> Item</span>
-            <span><kbd>1–0</kbd> Sound</span>
+            <span><kbd id="home-kbd-hard">Space</kbd> Hard</span>
+            <span><kbd id="home-kbd-hold">C</kbd> Hold</span>
+            <span><kbd id="home-kbd-item">E</kbd> Item</span>
+            <span><kbd id="home-kbd-sb">1–0</kbd> Sound</span>
           </div>
           <div class="home-theme-section">
             <div class="home-theme-label">
@@ -441,7 +446,7 @@
                 </div>
               </div>
               <p id="lobby-hint" class="muted small-note">
-                Everyone clicks Ready to start voting. Play solo for practice!
+                Everyone must mark Ready to begin voting.
               </p>
             </div>
 
@@ -460,7 +465,7 @@
             </div>
           </div>
 
-          <div class="card controls-strip">
+          <div class="controls-strip">
             <span><kbd>←</kbd><kbd>→</kbd> Move</span>
             <span><kbd>↑</kbd>/<kbd>X</kbd> Rotate CW</span>
             <span><kbd>Z</kbd> Rotate CCW</span>
@@ -666,7 +671,7 @@
           <button id="btn-use-powerup" type="button" class="powerup-use-btn" disabled title="Use held power-up (E or F)">
             <svg id="powerup-held-svg" class="ico pu-svg-ico" aria-hidden="true"><use href="#ico-pu-empty"/></svg>
             <span id="powerup-held-name" class="pu-name">No Item</span>
-            <kbd class="pu-kbd">E</kbd>
+            <kbd id="pu-use-kbd" class="pu-kbd">E</kbd>
           </button>
           <div id="powerup-offer-pill" class="powerup-offer-pill hidden" role="status">
             <span id="powerup-offer-label" class="pu-offer-label"></span>
@@ -726,9 +731,11 @@
             <div id="results-hero-icon" class="results-hero-icon" aria-hidden="true">
               <svg class="ico"><use href="#ico-trophy"/></svg>
             </div>
-            <div id="results-rank-badge" class="results-rank-badge">WINNER</div>
-            <h2 id="results-title">Winner</h2>
-            <p id="results-subtitle" class="results-subtitle"></p>
+            <div class="results-hero-copy">
+              <div id="results-rank-badge" class="results-rank-badge">1ST PLACE</div>
+              <h2 id="results-title">Winner</h2>
+              <p id="results-subtitle" class="results-subtitle"></p>
+            </div>
           </header>
 
           <div class="results-table-wrap">
@@ -782,12 +789,14 @@
                 <svg class="ico" aria-hidden="true"><use href="#ico-logout"/></svg>
                 <span class="btn-label">No (Lobby)</span>
               </button>
-              <button id="btn-results-leaderboards" type="button" class="btn btn-secondary">
-                <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
+            </div>
+            <div class="play-again-secondary">
+              <button id="btn-results-leaderboards" type="button" class="btn btn-ghost btn-sm">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-trophy"/></svg>
                 <span class="btn-label">Leaderboards</span>
               </button>
-              <button id="btn-replay-showcase" type="button" class="btn btn-ghost hidden">
-                <svg class="ico" aria-hidden="true"><use href="#ico-film"/></svg>
+              <button id="btn-replay-showcase" type="button" class="btn btn-ghost btn-sm hidden">
+                <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-film"/></svg>
                 <span class="btn-label">Replay Victory Video</span>
               </button>
             </div>
@@ -839,7 +848,7 @@
           <div id="podium-stage-grid" class="podium-stage-grid">
             <div id="podium-winner-stage" class="podium-stage podium-stage-winner">
               <div class="podium-stage-head">
-                <span id="podium-winner-badge" class="podium-badge is-gold">🏆 WINNER · 1ST PLACE</span>
+                <span id="podium-winner-badge" class="podium-badge is-gold">WINNER · 1ST PLACE</span>
                 <div class="podium-player-meta">
                   <strong id="podium-winner-name">Winner</strong>
                   <span id="podium-winner-score" class="muted">0 pts</span>
@@ -848,7 +857,7 @@
               <div class="podium-video-frame">
                 <video id="podium-winner-video" playsinline preload="auto"></video>
                 <div id="podium-winner-slate" class="podium-slate hidden">UP NEXT</div>
-                <button id="btn-podium-winner-sound" type="button" class="tap-sound-pill hidden">🔊 Tap for Sound</button>
+                <button id="btn-podium-winner-sound" type="button" class="tap-sound-pill hidden">Tap for Sound</button>
               </div>
             </div>
 
@@ -863,7 +872,7 @@
               <div class="podium-video-frame">
                 <video id="podium-runnerup-video" playsinline preload="auto"></video>
                 <div id="podium-runnerup-slate" class="podium-slate hidden">NO CLIP</div>
-                <button id="btn-podium-runnerup-sound" type="button" class="tap-sound-pill hidden">🔊 Tap for Sound</button>
+                <button id="btn-podium-runnerup-sound" type="button" class="tap-sound-pill hidden">Tap for Sound</button>
               </div>
             </div>
           </div>
@@ -877,9 +886,8 @@
             <div>
               <h2 class="heading-with-ico">
                 <svg class="ico" aria-hidden="true"><use href="#ico-sliders"/></svg>
-                <span>Media, Soundboard &amp; Settings</span>
+                <span>Settings</span>
               </h2>
-              <p class="muted small-inline">Pick up to 10 sounds (keys 1–9, 0) and your Victory video for winning matches.</p>
             </div>
             <button id="btn-settings-done" type="button" class="btn btn-primary btn-sm">
               <svg class="ico ico-sm" aria-hidden="true"><use href="#ico-check"/></svg>
@@ -887,7 +895,16 @@
             </button>
           </div>
 
+          <div id="settings-tabs" class="settings-tabs" role="tablist" aria-label="Settings sections">
+            <button type="button" class="settings-tab is-active" data-settings-tab="audio" role="tab" aria-selected="true">Audio &amp; Voice</button>
+            <button type="button" class="settings-tab" data-settings-tab="controls" role="tab" aria-selected="false">Controls</button>
+            <button type="button" class="settings-tab" data-settings-tab="soundboard" role="tab" aria-selected="false">Soundboard</button>
+            <button type="button" class="settings-tab" data-settings-tab="media" role="tab" aria-selected="false">Theme &amp; Media</button>
+            <button type="button" class="settings-tab" data-settings-tab="sync" role="tab" aria-selected="false">Profile Sync</button>
+          </div>
+
           <div class="settings-scroll">
+            <div class="settings-panel" data-settings-panel="audio">
             <div class="settings-audio-row settings-audio-row-4">
               <div class="settings-audio-item">
                 <label for="settings-slider-sb">Soundboard</label>
@@ -968,7 +985,9 @@
                 <button type="button" class="seg-btn" data-mode="off">Off</button>
               </div>
             </div>
+            </div>
 
+            <div class="settings-panel hidden" data-settings-panel="sync">
             <div class="settings-section sync-section" id="sync-section">
               <div class="settings-section-title heading-with-ico">
                 <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-key"/></svg>
@@ -1003,7 +1022,31 @@
               </div>
               <div id="sync-status-msg" class="sync-status-msg hidden" role="status"></div>
             </div>
+            </div>
 
+            <div class="settings-panel hidden" data-settings-panel="controls">
+            <div class="settings-section kb-section" id="keybindings-section">
+              <div class="kb-head-row">
+                <div class="settings-section-title heading-with-ico">
+                  <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-gamepad"/></svg>
+                  <span>Controls &amp; Keybindings</span>
+                </div>
+                <button id="btn-kb-reset" type="button" class="btn btn-ghost btn-sm">Reset Keys</button>
+              </div>
+              <p class="muted small-inline kb-subtitle">
+                Click any key to change it. Pressing an already-used key swaps them automatically. Arrow keys stay bound to movement.
+              </p>
+              <div id="kb-status-msg" class="kb-status-msg hidden" role="status"></div>
+              <div id="kb-actions-grid" class="kb-grid" role="group" aria-label="Action keybindings"></div>
+              <div class="settings-section-title kb-sub-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-music"/></svg>
+                <span>Soundboard Keys (Slots 1–10)</span>
+              </div>
+              <div id="kb-soundboard-grid" class="kb-grid" role="group" aria-label="Soundboard keybindings"></div>
+            </div>
+            </div>
+
+            <div class="settings-panel hidden" data-settings-panel="media">
             <div class="settings-section">
               <div class="settings-section-title heading-with-ico">
                 <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-palette"/></svg>
@@ -1012,6 +1055,23 @@
               <div id="theme-picker-grid" class="theme-picker-grid" role="group" aria-label="Visual themes"></div>
             </div>
 
+            <div class="settings-section">
+              <div class="settings-section-title heading-with-ico">
+                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-film"/></svg>
+                <span>Victory Video (MEDIA/VIDEO)</span>
+              </div>
+              <div id="video-picker-grid" class="video-picker-grid"></div>
+              <div id="settings-video-preview-wrap" class="settings-video-preview hidden">
+                <div class="settings-video-preview-head">
+                  <span id="settings-video-preview-title">Preview</span>
+                  <button id="btn-settings-video-close" type="button" class="icon-btn">✕</button>
+                </div>
+                <video id="settings-video-preview-el" controls playsinline></video>
+              </div>
+            </div>
+            </div>
+
+            <div class="settings-panel hidden" data-settings-panel="soundboard">
             <div class="sb-toolbar">
               <span id="sb-loadout-count" class="sb-count-pill">Selected: 10 / 10</span>
               <div id="sb-presets" class="sb-presets"></div>
@@ -1037,20 +1097,6 @@
               </div>
               <div id="sb-picker-grid" class="sb-picker-grid"></div>
             </div>
-
-            <div class="settings-section">
-              <div class="settings-section-title heading-with-ico">
-                <svg class="ico ico-xs" aria-hidden="true"><use href="#ico-film"/></svg>
-                <span>Victory Video (MEDIA/VIDEO)</span>
-              </div>
-              <div id="video-picker-grid" class="video-picker-grid"></div>
-              <div id="settings-video-preview-wrap" class="settings-video-preview hidden">
-                <div class="settings-video-preview-head">
-                  <span id="settings-video-preview-title">Preview</span>
-                  <button id="btn-settings-video-close" type="button" class="icon-btn">✕</button>
-                </div>
-                <video id="settings-video-preview-el" controls playsinline></video>
-              </div>
             </div>
           </div>
         </div>
@@ -1149,12 +1195,15 @@
             <div id="lb-empty" class="lb-empty hidden">
               <svg class="ico" aria-hidden="true"><use href="#ico-trophy"/></svg>
               <p>No ranked matches yet for this category.</p>
-              <span class="muted small-inline">Finish a match to claim the #1 spot!</span>
+              <span class="muted small-inline">Finish a match to record your first entry.</span>
             </div>
             <div id="lb-status" class="lb-status hidden"></div>
           </div>
         </div>
       </div>
+
+      <!-- GLOBAL ROOM NOTICE TOAST -->
+      <div id="room-notice-toast" class="room-notice-toast hidden" role="status" aria-live="polite"></div>
 
       <!-- GLOBAL VOICE ERROR TOAST -->
       <div id="voice-error-toast" class="voice-error-toast hidden" role="alert"></div>
@@ -1169,9 +1218,9 @@
       <div id="overlay-closed" class="modal-backdrop hidden">
         <div class="card modal-card">
           <div class="modal-icon-circle is-danger" aria-hidden="true">
-            <svg class="ico"><use href="#ico-wifi-off"/></svg>
+            <svg id="overlay-closed-icon" class="ico"><use href="#ico-wifi-off"/></svg>
           </div>
-          <h2>Connection Ended</h2>
+          <h2 id="overlay-closed-title">Connection Ended</h2>
           <p id="overlay-closed-msg" class="muted">
             The host closed the server. The match has ended.
           </p>

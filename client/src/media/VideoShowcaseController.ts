@@ -323,7 +323,7 @@ export class VideoShowcaseController {
     const tapSoundBtn = document.createElement("button");
     tapSoundBtn.type = "button";
     tapSoundBtn.className = "tap-sound-pill hidden";
-    tapSoundBtn.textContent = "🔊 Tap for Sound";
+    tapSoundBtn.textContent = "Tap for Sound";
     tapSoundBtn.addEventListener("click", () => {
       this.unmuteVideo(videoEl, tapSoundBtn);
     });
@@ -441,7 +441,7 @@ export class VideoShowcaseController {
   }
 
   private playBoardWinner(entry: PodiumShowcaseEntry): void {
-    this.els.showcaseBarLabel.textContent = `🏆 WINNER · ${entry.name.toUpperCase()}`;
+    this.els.showcaseBarLabel.textContent = `WINNER · ${entry.name.toUpperCase()}`;
     this.els.showcaseNextBtn.textContent = "View Rankings →";
     const maxMs = Math.min(MAX_SHOWCASE_VIDEO_MS, entry.videoDurationMs || MAX_SHOWCASE_VIDEO_MS);
     this.createBoardCard({
@@ -499,7 +499,7 @@ export class VideoShowcaseController {
       this.els.winnerBadge,
       this.els.winnerName,
       this.els.winnerScore,
-      "🏆 WINNER · 1ST PLACE",
+      "WINNER · 1ST PLACE",
     );
     this.els.winnerSlate.classList.add("hidden");
     this.els.phaseLabel.textContent = "VICTORY VIDEO";

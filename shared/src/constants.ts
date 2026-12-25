@@ -106,6 +106,7 @@ export const MAX_GARBAGE_RISE_PER_LOCK = 8;
 export const SOUNDBOARD_COOLDOWN_MS = 5_000;
 export const EMOTE_DURATION_MS = 3_000;
 export const RECONNECT_GRACE_MS = 30_000;
+export const KICK_CLOSE_CODE = 4001;
 
 export const MAP_ORDER: MapId[] = ["standard", "tall", "wide", "ultra_tall", "ultra_wide"];
 export const MAPS: Record<MapId, MapConfig> = {

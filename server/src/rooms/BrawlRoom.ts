@@ -16,6 +16,7 @@ import {
   GARBAGE_WARNING_MS,
   ITEM_SPAWN_INTERVAL_MS,
   ITEM_SPAWN_PIECE_INTERVAL,
+  KICK_CLOSE_CODE,
   MAPS,
   MAP_ORDER,
   MAX_PLAYERS,
@@ -53,6 +54,8 @@ import {
   type GarbageIncomingMessage,
   type ItemSpawnMessage,
   type JoinRoomOptions,
+  type KickPlayerMessage,
+  type KickedMessage,
   type LeaderboardMode,
   type LeaderboardRunInput,
   type LockAckMessage,
@@ -64,6 +67,7 @@ import {
   type PiecePoseMessage,
   type PlayAgainMessage,
   type PlayerEliminatedMessage,
+  type PlayerKickedMessage,
   type PodiumShowcaseEntry,
   type PowerUpEventMessage,
   type PowerUpId,
@@ -173,6 +177,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   private lastGarbageSigs = new Map<string, string>();
   private matchVideos = new Map<string, VideoClip | null>();
   private profileKeys = new Map<string, string>();
+  private kickedPlayerIds = new Set<string>();
+  private kickedProfileKeys = new Set<string>();
+  private kickedSessionIds = new Set<string>();
+  private pendingKickTimers = new Set<ReturnType<typeof setTimeout>>();
   private lastPlayerVotes = new Map<
     string,
     {
@@ -284,6 +292,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
 
   private registerMessages(): void {
     this.onMessage<ReadyMessage>("ready", (client, msg) => {
+      if (this.kickedSessionIds.has(client.sessionId)) return;
       const player = this.state.players.get(client.sessionId);
       if (!player || this.state.phase !== "lobby") return;
       player.ready = Boolean(msg?.ready);
@@ -291,6 +300,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     });
 
     this.onMessage<VoteMessage>("vote", (client, msg) => {
+      if (this.kickedSessionIds.has(client.sessionId)) return;
       const player = this.state.players.get(client.sessionId);
       if (!player || this.state.phase !== "voting") return;
       const saved = { ...(this.lastPlayerVotes.get(player.playerId) ?? {}) };
@@ -536,6 +546,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     });
 
     this.onMessage<PlayAgainMessage>("play_again", (client, msg) => {
+      if (this.kickedSessionIds.has(client.sessionId)) return;
       if (this.state.phase !== "results") return;
       const player = this.state.players.get(client.sessionId);
       if (!player) return;
@@ -555,7 +566,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     });
 
     this.onMessage<VoiceStateMessage>("voice_state", (client, msg) => {
-      if (this.isSoloRoom) return;
+      if (this.isSoloRoom || this.kickedSessionIds.has(client.sessionId)) return;
       const player = this.state.players.get(client.sessionId);
       if (!player) return;
       const joined = Boolean(msg?.joined);
@@ -567,7 +578,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
     });
 
     this.onMessage<VoiceSignalMessage>("voice_signal", (client, msg) => {
-      if (this.isSoloRoom || !msg || typeof msg !== "object") return;
+      if (this.isSoloRoom || this.kickedSessionIds.has(client.sessionId) || !msg || typeof msg !== "object") return;
       const toSessionId = typeof msg.toSessionId === "string" ? msg.toSessionId : "";
       if (!toSessionId || toSessionId === client.sessionId) return;
       if (!this.state.players.has(toSessionId)) return;
@@ -597,9 +608,113 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
       };
       targetClient.send("voice_signal", relay);
     });
+
+    this.onMessage<KickPlayerMessage>("kick_player", (client, msg) => {
+      if (this.isSoloRoom || this.kickedSessionIds.has(client.sessionId)) return;
+      if (
+        this.state.phase !== "lobby" &&
+        this.state.phase !== "voting" &&
+        this.state.phase !== "results"
+      ) {
+        return;
+      }
+
+      const host = this.state.players.get(client.sessionId);
+      if (!host || !host.isHost || !host.connected) return;
+
+      const targetSessionId =
+        typeof msg?.targetSessionId === "string" ? msg.targetSessionId.trim() : "";
+      if (!targetSessionId || targetSessionId === client.sessionId) return;
+
+      const target = this.state.players.get(targetSessionId);
+      if (!target || target.isBot) return;
+      if (this.state.phase === "results" && !target.connected) return;
+
+      this.kickedSessionIds.add(targetSessionId);
+      if (target.playerId) {
+        this.kickedPlayerIds.add(target.playerId);
+      }
+
+      const targetProfileKey = this.profileKeys.get(target.playerId) || "";
+      if (targetProfileKey) {
+        let sharedWithOtherConnected = false;
+        this.state.players.forEach((p, sid) => {
+          if (sid !== targetSessionId && p.connected && this.profileKeys.get(p.playerId) === targetProfileKey) {
+            sharedWithOtherConnected = true;
+          }
+        });
+        if (!sharedWithOtherConnected) {
+          this.kickedProfileKeys.add(targetProfileKey);
+        }
+      }
+
+      this.cancelForfeitTimer(target.playerId);
+      this.confirmedVoteThisRound.delete(targetSessionId);
+
+      const targetName = target.name;
+      if (this.state.phase === "lobby" || this.state.phase === "voting") {
+        this.profileKeys.delete(target.playerId);
+        this.state.players.delete(targetSessionId);
+        this.engines.delete(targetSessionId);
+        this.lastGarbageSigs.delete(targetSessionId);
+        this.matchVideos.delete(targetSessionId);
+      } else {
+        target.connected = false;
+        target.voiceJoined = false;
+        target.voiceMuted = true;
+        target.voiceSpeaking = false;
+        target.reconnectDeadline = 0;
+        target.playAgainVote = "";
+      }
+
+      const targetClient = this.clients.find((c) => c.sessionId === targetSessionId);
+      const kickedMsg: KickedMessage = {
+        reason: `You were kicked from the room by ${host.name}.`,
+        kickedBy: host.name,
+      };
+      const noticeMsg: PlayerKickedMessage = {
+        sessionId: targetSessionId,
+        name: targetName,
+        kickedBy: host.name,
+      };
+
+      if (targetClient) {
+        targetClient.send("kicked", kickedMsg);
+        this.broadcast("player_kicked", noticeMsg, { except: targetClient });
+        const kickTimer = setTimeout(() => {
+          this.pendingKickTimers.delete(kickTimer);
+          try {
+            targetClient.leave(KICK_CLOSE_CODE);
+          } catch {
+            this.kickedSessionIds.delete(targetSessionId);
+          }
+        }, 40);
+        this.pendingKickTimers.add(kickTimer);
+      } else {
+        this.kickedSessionIds.delete(targetSessionId);
+        this.broadcast("player_kicked", noticeMsg);
+      }
+
+      if (this.state.phase === "lobby") {
+        this.checkAllReady();
+      } else if (this.state.phase === "voting") {
+        this.checkAllVoted();
+      } else if (this.state.phase === "results") {
+        this.checkPlayAgainConsensus();
+      }
+    });
   }
 
   override onAuth(_client: Client, options: JoinRoomOptions = {}): { returning: boolean; oldSessionId?: string } {
+    const reqPlayerId = this.normalizePlayerId(options?.playerId);
+    const reqProfileKey = this.sanitizeProfileKey(options?.profileKey);
+    if (
+      (reqPlayerId && this.kickedPlayerIds.has(reqPlayerId)) ||
+      (reqProfileKey && this.kickedProfileKeys.has(reqProfileKey))
+    ) {
+      throw new Error("You were kicked from this room.");
+    }
+
     if (this.isSoloRoom && this.state.players.size >= 1) {
       throw new Error("This is a solo practice room.");
     }
@@ -738,6 +853,7 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   }
 
   override async onDrop(client: Client): Promise<void> {
+    if (this.kickedSessionIds.has(client.sessionId)) return;
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
 
@@ -783,6 +899,10 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   }
 
   override onLeave(client: Client): void {
+    if (this.kickedSessionIds.has(client.sessionId)) {
+      this.kickedSessionIds.delete(client.sessionId);
+      return;
+    }
     const player = this.state.players.get(client.sessionId);
     if (!player) return;
 
@@ -856,6 +976,13 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   override async onDispose(): Promise<void> {
     this.clearPhaseTimer();
     this.clearAllForfeitTimers();
+    for (const timer of this.pendingKickTimers) {
+      clearTimeout(timer);
+    }
+    this.pendingKickTimers.clear();
+    this.kickedPlayerIds.clear();
+    this.kickedProfileKeys.clear();
+    this.kickedSessionIds.clear();
     this.botControllers.clear();
     this.lastGarbageSigs.clear();
     this.profileKeys.clear();
@@ -878,10 +1005,12 @@ export class BrawlRoom extends Room<{ state: BrawlRoomState }> {
   }
 
   private sendWelcome(client: Client): void {
+    const player = this.state.players.get(client.sessionId);
     const welcome: WelcomeMessage = {
       sessionId: client.sessionId,
       serverNow: Date.now(),
       roomCode: this.state.roomCode,
+      playerId: player?.playerId,
     };
     client.send("welcome", welcome);
   }

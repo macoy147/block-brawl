@@ -107,6 +107,21 @@ export interface SetProfileKeyMessage {
   profileKey: string;
 }
 
+export interface KickPlayerMessage {
+  targetSessionId: string;
+}
+
+export interface KickedMessage {
+  reason: string;
+  kickedBy: string;
+}
+
+export interface PlayerKickedMessage {
+  sessionId: string;
+  name: string;
+  kickedBy: string;
+}
+
 export interface EmoteMessage {
   emoteId: number;
 }
@@ -151,6 +166,7 @@ export interface WelcomeMessage {
   sessionId: string;
   serverNow: number;
   roomCode: string;
+  playerId?: string;
 }
 
 export interface BoardSyncMessage {

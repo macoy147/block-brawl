@@ -1,5 +1,6 @@
 import { Client, type Room } from "@colyseus/sdk";
 import {
+  KICK_CLOSE_CODE,
   ROOM_NAME,
   normalizeRoomCode,
   type AttackBannerMessage,
@@ -9,6 +10,8 @@ import {
   type FlowPickMessage,
   type GarbageIncomingMessage,
   type ItemSpawnMessage,
+  type KickPlayerMessage,
+  type KickedMessage,
   type LockAckMessage,
   type MatchShowcaseMessage,
   type MatchStartMessage,
@@ -17,6 +20,7 @@ import {
   type PlayAgainMessage,
   type PlayAgainVote,
   type PlayerEliminatedMessage,
+  type PlayerKickedMessage,
   type PowerUpEventMessage,
   type ReplacePowerUpMessage,
   type RoomStateView,
@@ -40,6 +44,7 @@ import {
   getTabPlayerId,
   readSession,
   rememberRoomIdentity,
+  rememberTabRoomPlayerId,
   removeSession,
   writeSession,
 } from "../utils/storage.js";
@@ -56,6 +61,7 @@ export interface NetworkEvents {
   onItemSpawn: (msg: ItemSpawnMessage) => void;
   onPowerUpEvent: (msg: PowerUpEventMessage) => void;
   onPlayerEliminated: (msg: PlayerEliminatedMessage) => void;
+  onPlayerKicked?: (msg: PlayerKickedMessage) => void;
   onMatchShowcase: (msg: MatchShowcaseMessage) => void;
   onVoiceSignal: (msg: VoiceSignalRelayMessage) => void;
   onDrop: (code: number) => void;
@@ -78,11 +84,14 @@ export function isRoomGoneError(err: unknown): boolean {
   const code = (err as { code?: number } | null)?.code;
   if (code === 522 || code === 4212 || code === 404) return true;
   const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /\b522\b|not found|disposed|is locked|already in progress/i.test(msg);
+  return /\b522\b|not found|disposed|is locked|already in progress|kicked/i.test(msg);
 }
 
 export function formatJoinError(err: unknown, fallback: string): string {
   const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (/kicked/i.test(msg)) {
+    return "You were kicked from this room.";
+  }
   if (/\b522\b|not found|disposed/i.test(msg)) {
     return "Room not found or has already ended. Check the code or create a new room.";
   }
@@ -100,6 +109,7 @@ export class NetworkClient {
   private room: Room | null = null;
   private intentionalLeave = false;
   private serverClosed = false;
+  private wasKicked = false;
   private serverCloseReason = "";
   private lastJoinParams: LastJoinParams | null = null;
   private keepaliveTimer: number | null = null;
@@ -211,6 +221,10 @@ export class NetworkClient {
     return this.serverClosed;
   }
 
+  wasKickedFromRoom(): boolean {
+    return this.wasKicked;
+  }
+
   async retryJoinLastRoom(events: NetworkEvents): Promise<Room> {
     if (!this.lastJoinParams || this.lastJoinParams.isSolo || !this.lastJoinParams.roomCode) {
       throw new Error("No previous room to rejoin.");
@@ -226,6 +240,7 @@ export class NetworkClient {
   async createRoom(name: string, events: NetworkEvents, videoId?: string): Promise<Room> {
     this.intentionalLeave = false;
     this.serverClosed = false;
+    this.wasKicked = false;
     this.serverCloseReason = "";
     this.recovering = false;
     const playerId = getTabPlayerId();
@@ -244,6 +259,7 @@ export class NetworkClient {
   async createSoloRoom(name: string, events: NetworkEvents, videoId?: string): Promise<Room> {
     this.intentionalLeave = false;
     this.serverClosed = false;
+    this.wasKicked = false;
     this.serverCloseReason = "";
     this.recovering = false;
     const playerId = getTabPlayerId();
@@ -268,6 +284,7 @@ export class NetworkClient {
   ): Promise<Room> {
     this.intentionalLeave = false;
     this.serverClosed = false;
+    this.wasKicked = false;
     this.serverCloseReason = "";
     this.recovering = false;
     const normalizedCode = normalizeRoomCode(code);
@@ -290,6 +307,7 @@ export class NetworkClient {
 
     this.intentionalLeave = false;
     this.serverClosed = false;
+    this.wasKicked = false;
     this.serverCloseReason = "";
     try {
       const room = await this.sdk.reconnect(token);
@@ -322,6 +340,9 @@ export class NetworkClient {
       this.lastRxAt = Date.now();
       this.missedPongs = 0;
       this.serverClockOffsetMs = msg.serverNow - Date.now();
+      if (msg.playerId && msg.roomCode) {
+        rememberTabRoomPlayerId(msg.roomCode, msg.playerId);
+      }
       events.onWelcome(msg);
     });
 
@@ -404,6 +425,22 @@ export class NetworkClient {
       events.onVoiceSignal(msg);
     });
 
+    room.onMessage("kicked", (msg: KickedMessage) => {
+      if (this.room !== room) return;
+      this.wasKicked = true;
+      this.serverClosed = true;
+      this.serverCloseReason = msg?.reason || "You were kicked from the room by the host.";
+      this.lastJoinParams = null;
+      removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+    });
+
+    room.onMessage("player_kicked", (msg: PlayerKickedMessage) => {
+      if (this.room !== room) return;
+      this.lastRxAt = Date.now();
+      this.missedPongs = 0;
+      events.onPlayerKicked?.(msg);
+    });
+
     room.onMessage("server_closing", (msg: ServerClosingMessage) => {
       if (this.room !== room) return;
       this.serverClosed = true;
@@ -412,7 +449,7 @@ export class NetworkClient {
     });
 
     room.onDrop((code) => {
-      if (this.room !== room || this.serverClosed || this.intentionalLeave) return;
+      if (this.room !== room || this.serverClosed || this.wasKicked || code === KICK_CLOSE_CODE || this.intentionalLeave) return;
       events.onDrop(code);
     });
 
@@ -433,6 +470,16 @@ export class NetworkClient {
       const joinParams = this.lastJoinParams;
       this.room = null;
 
+      if (code === KICK_CLOSE_CODE) {
+        this.wasKicked = true;
+        this.serverClosed = true;
+        this.lastJoinParams = null;
+        removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
+        if (!this.serverCloseReason) {
+          this.serverCloseReason = "You were kicked from the room by the host.";
+        }
+      }
+
       if (wasIntentional) {
         this.lastJoinParams = null;
         removeSession(STORAGE_KEYS.RECONNECT_TOKEN);
@@ -441,6 +488,7 @@ export class NetworkClient {
 
       if (
         !this.serverClosed &&
+        !this.wasKicked &&
         code !== 1000 &&
         code !== 4000 &&
         joinParams &&
@@ -510,6 +558,7 @@ export class NetworkClient {
           const recovered = await this.sdk.joinById(joinParams.roomCode, {
             name: joinParams.name,
             playerId,
+            profileKey: getClientKey(),
             videoId: joinParams.videoId,
           });
           finishSuccess(recovered);
@@ -543,6 +592,7 @@ export class NetworkClient {
 
   async leaveRoom(): Promise<void> {
     this.intentionalLeave = true;
+    this.wasKicked = false;
     this.recovering = false;
     this.stopKeepalive();
     this.lastJoinParams = null;
@@ -632,5 +682,10 @@ export class NetworkClient {
 
   sendVoiceSignal(msg: VoiceSignalMessage): void {
     this.room?.send("voice_signal", msg);
+  }
+
+  sendKickPlayer(targetSessionId: string): void {
+    const msg: KickPlayerMessage = { targetSessionId };
+    this.room?.send("kick_player", msg);
   }
 }
